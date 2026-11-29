@@ -1,25 +1,42 @@
 /*
  * Dark, so the status colours carry the signal: on a dark ground a red dot reads instantly, where
- * on white everything competes. Started life as the dispatcher wall display in headway-api and
- * keeps its palette; the additions at the bottom are what a phone at a bus stop needs.
+ * on white everything competes. Everything that is not data is kept quiet - hairline borders, one
+ * type family, three greys - so the only saturated colour on the page is a bus.
  */
 
 :root {
-    --bg: #0f1216;
-    --panel: #171b21;
-    --panel-2: #1e242c;
-    --line: #2a323d;
-    --text: #e6eaef;
-    --muted: #8b96a5;
+    --bg: #0b0e13;
+    --surface: #11151b;
+    --surface-2: #171c24;
+    --surface-3: #1e242e;
+    --line: #222a35;
+    --line-strong: #323c4a;
+    --text: #e9edf2;
+    --text-2: #b4bdc9;
+    --muted: #7e8997;
+    --focus: #a9bdd4;
 
-    /* One definition per status, shared by the map dots and the legend. Two lists of colours that
-       have to agree is a bug waiting for the day someone edits one of them. */
-    --severe-bunching: #ff3b30;
-    --bunching: #ff9500;
-    --on-schedule: #30c46a;
-    --gapping: #4aa3ff;
-    --severe-gapping: #b06cff;
+    /*
+     * One definition per status, shared by the map dots, the legend and every chip. Two lists of
+     * colours that have to agree is a bug waiting for the day someone edits one of them.
+     *
+     * Chosen with a colour-blindness simulation, not by eye: every pair stays at least 11 apart
+     * (OKLab dE x100) under red-green and blue-yellow deficiency. The earlier set had "spread
+     * out" and "long gap" 3.7 apart - the same colour to one man in twelve.
+     */
+    --severe-bunching: #ff5a52;
+    --bunching: #ffb224;
+    --on-schedule: #3ddc97;
+    --gapping: #7dd3fc;
+    --severe-gapping: #a78bfa;
     --layover: #6b7684;
+
+    --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+
+    --radius: 14px;
+    --gap: 12px;
+    --topbar: 56px;
 }
 
 * { box-sizing: border-box; }
@@ -29,290 +46,26 @@ html, body {
     height: 100%;
     background: var(--bg);
     color: var(--text);
-    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font: 14px/1.5 var(--sans);
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: "cv11", "ss03";     /* Inter's single-storey a and rounder digits */
 }
 
-/* ---------- header ---------- */
-
-#bar {
-    display: flex;
-    align-items: center;
-    gap: 24px;
-    height: 56px;
-    padding: 0 18px;
-    background: var(--panel);
-    border-bottom: 1px solid var(--line);
-}
-
-#bar h1 {
-    margin: 0;
-    font-size: 17px;
-    font-weight: 650;
-    letter-spacing: -0.01em;
-    white-space: nowrap;
-}
-
-#bar .sub {
-    margin-left: 10px;
-    font-size: 12px;
-    font-weight: 400;
-    color: var(--muted);
-}
-
-.stats {
-    display: flex;
-    gap: 22px;
-    margin-left: auto;
-}
-
-.stat {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-}
-
-.stat b {
-    font-size: 18px;
-    font-variant-numeric: tabular-nums;   /* digits keep their width, so the number stops twitching */
-}
-
-.stat span {
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--muted);
-}
-
-.stat.alerting b { color: var(--severe-bunching); }
-
-/* ---------- connection indicator ---------- */
-
-.conn {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    padding: 5px 11px;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--muted);
-}
-
-.conn i {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--muted);
-}
-
-.conn.live i { background: var(--on-schedule); }
-.conn.live { color: var(--on-schedule); border-color: rgba(48, 196, 106, 0.35); }
-
-.conn.connecting i { background: var(--bunching); animation: pulse 1.1s ease-in-out infinite; }
-.conn.down i { background: var(--severe-bunching); }
-.conn.down { color: var(--severe-bunching); border-color: rgba(255, 59, 48, 0.35); }
-
-@keyframes pulse { 50% { opacity: 0.25; } }
-
-/* ---------- layout ---------- */
-
-main {
-    display: flex;
-}
-
-#map {
-    flex: 1;
-    /* Matches the tile layer's own dark ground, so the map does not flash white while tiles load. */
-    background: #10151b;
-}
-
-#panel {
-    width: 340px;
-    flex-shrink: 0;
+body {
     display: flex;
     flex-direction: column;
-    background: var(--panel);
-    border-left: 1px solid var(--line);
-    /* The panel itself does not scroll; the alert list inside it does. Scrolling the whole panel
-       pushed the legend off the bottom as soon as there were more than about eight alerts - which
-       is exactly when a reader most needs to know what the colours mean. */
-    overflow: hidden;
 }
 
-.panel-head {
-    padding: 14px 16px 10px;
-    border-bottom: 1px solid var(--line);
+button, select { font: inherit; color: inherit; }
+
+a { color: var(--text-2); text-underline-offset: 3px; }
+a:hover { color: var(--text); }
+
+:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+    border-radius: 6px;
 }
-
-.panel-head h2 {
-    margin: 0;
-    font-size: 13px;
-    text-transform: uppercase;
-    letter-spacing: 0.07em;
-    color: var(--muted);
-}
-
-.hint {
-    margin: 6px 0 0;
-    font-size: 11px;
-    line-height: 1.4;
-    color: var(--muted);
-}
-
-.hint em { color: #b9c3d0; font-style: normal; font-weight: 600; }
-
-/* ---------- alert rows ---------- */
-
-#alerts {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    flex: 1 1 auto;
-    overflow-y: auto;
-    /* Without this the list refuses to shrink below its content height and overflows the panel
-       anyway. A flex item's default min-height is auto, not zero - the most reliably surprising
-       rule in flexbox. */
-    min-height: 0;
-}
-
-#alerts li {
-    padding: 11px 16px;
-    border-bottom: 1px solid var(--line);
-    cursor: pointer;
-    border-left: 3px solid transparent;
-}
-
-#alerts li:hover { background: var(--panel-2); }
-
-#alerts li.severe-bunching { border-left-color: var(--severe-bunching); }
-#alerts li.bunching        { border-left-color: var(--bunching); }
-#alerts li.gapping         { border-left-color: var(--gapping); }
-#alerts li.severe-gapping  { border-left-color: var(--severe-gapping); }
-
-.a-top {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-}
-
-.a-route {
-    font-weight: 650;
-    font-variant-numeric: tabular-nums;
-}
-
-.a-name {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--muted);
-    font-size: 12px;
-}
-
-.a-ratio {
-    font-variant-numeric: tabular-nums;
-    font-size: 12px;
-    font-weight: 600;
-}
-
-.a-meta {
-    margin-top: 3px;
-    font-size: 11px;
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-}
-
-.a-meta .sep { opacity: 0.4; margin: 0 6px; }
-
-/* "recovering" earns its own styling: worst-so-far and current status differ, which is the one
-   thing a dispatcher wants to spot without reading numbers. */
-.a-recovering {
-    color: var(--on-schedule);
-    font-weight: 600;
-}
-
-.empty {
-    padding: 20px 16px;
-    color: var(--muted);
-    font-size: 12px;
-    flex: 0 0 auto;
-}
-
-/* ---------- legend ---------- */
-
-.legend {
-    flex: 0 0 auto;      /* pinned to the bottom of the panel, never scrolled away */
-    padding: 14px 16px;
-    border-top: 1px solid var(--line);
-    font-size: 11px;
-    color: var(--muted);
-}
-
-.legend > div {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 2px 0;
-}
-
-.legend > div span { margin-left: auto; font-variant-numeric: tabular-nums; opacity: 0.7; }
-
-.sw {
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
-    flex-shrink: 0;
-}
-
-.sw.severe-bunching { background: var(--severe-bunching); }
-.sw.bunching        { background: var(--bunching); }
-.sw.on-schedule     { background: var(--on-schedule); }
-.sw.gapping         { background: var(--gapping); }
-.sw.severe-gapping  { background: var(--severe-gapping); }
-.sw.layover         { background: var(--layover); }
-
-/* ---------- map popups ---------- */
-
-.leaflet-popup-content-wrapper,
-.leaflet-popup-tip {
-    background: var(--panel-2);
-    color: var(--text);
-    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
-}
-
-.leaflet-popup-content { margin: 11px 13px; font-size: 12px; line-height: 1.5; }
-.leaflet-popup-content b { font-size: 13px; }
-.leaflet-popup-content .k { color: var(--muted); display: inline-block; min-width: 74px; }
-.leaflet-container a.leaflet-popup-close-button { color: var(--muted); }
-
-.leaflet-control-attribution {
-    background: rgba(15, 18, 22, 0.8) !important;
-    color: var(--muted) !important;
-}
-
-.leaflet-control-attribution a { color: #9fb0c4 !important; }
-
-.leaflet-bar a {
-    background: var(--panel-2);
-    color: var(--text);
-    border-bottom-color: var(--line);
-}
-
-.leaflet-bar a:hover { background: #262e38; color: var(--text); }
-
-/* ---------- map tiles ---------- */
-
-/* OpenStreetMap's standard tiles are light. Inverting them and rotating the hue back gives a dark
-   map with the colours roughly where they were - water still blue, parks still green - without
-   needing a second tile provider. Only the tile pane is filtered; the bus dots sit above it. */
-.leaflet-tile-pane {
-    filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.88) saturate(0.6);
-}
-
-/* ---------- route picker ---------- */
 
 .visually-hidden {
     position: absolute;
@@ -323,74 +76,485 @@ main {
     white-space: nowrap;
 }
 
-.route-pick select {
-    max-width: 260px;
-    padding: 7px 10px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--panel-2);
-    color: var(--text);
-    font: inherit;
-    font-size: 13px;
+/* ---------- top bar ---------- */
+
+.topbar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    height: var(--topbar);
+    padding: 0 18px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg);
 }
 
-.route-pick select:focus-visible,
-#alerts li:focus-visible {
-    outline: 2px solid var(--gapping);
-    outline-offset: -2px;
+.brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    color: var(--text);
+    text-decoration: none;
 }
+
+.brand-mark { width: 34px; height: 16px; flex-shrink: 0; }
+.brand-mark path { stroke: var(--line-strong); stroke-width: 1.5; stroke-linecap: round; fill: none; }
+.brand-mark .close { fill: var(--severe-bunching); }
+.brand-mark .even { fill: var(--on-schedule); }
+
+.brand-name {
+    font-size: 16px;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+}
+
+.brand-sub {
+    padding-left: 12px;
+    border-left: 1px solid var(--line-strong);
+    font-size: 12.5px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.topnav {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: auto;
+}
+
+.topnav button,
+.topnav a {
+    padding: 6px 11px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-2);
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.topnav button:hover,
+.topnav a:hover { background: var(--surface-2); color: var(--text); }
+
+/* ---------- freshness badge ---------- */
+
+.conn {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    padding: 5px 11px 5px 10px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface);
+    font: 500 11.5px/1.4 var(--mono);
+    color: var(--text-2);
+    white-space: nowrap;
+}
+
+.conn i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--muted);
+}
+
+.conn.live i { background: var(--on-schedule); box-shadow: 0 0 0 3px rgba(61, 220, 151, 0.16); }
+.conn.connecting i { background: var(--bunching); animation: pulse 1.1s ease-in-out infinite; }
+.conn.down i { background: var(--severe-bunching); }
+.conn.down { border-color: rgba(255, 90, 82, 0.4); }
+
+@keyframes pulse { 50% { opacity: 0.25; } }
 
 /* ---------- notice bar ---------- */
 
 .notice {
+    flex: 0 0 auto;
     padding: 9px 18px;
-    background: #3a2a12;
-    border-bottom: 1px solid #5a4319;
-    color: #ffd9a0;
-    font-size: 12px;
+    background: #2b2110;
+    border-bottom: 1px solid #4d3b17;
+    color: #f5d9a6;
+    font-size: 12.5px;
 }
 
 .notice code {
     padding: 1px 5px;
     border-radius: 4px;
     background: rgba(0, 0, 0, 0.3);
-    font-size: 11px;
+    font: 11.5px var(--mono);
 }
 
-/* ---------- route card: one route, in words ---------- */
+/* ---------- workspace: map and side panel ---------- */
 
-.route-card {
+.workspace {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 388px;
+    gap: var(--gap);
+    padding: var(--gap);
+}
+
+.map-card {
+    position: relative;
+    min-height: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    overflow: hidden;
+    /* Matches the darkened tiles, so the map does not flash white while they load. */
+    background: #0e1217;
+    /* Leaflet gives its controls a z-index of 1000. Kept inside this card, so they cannot climb
+       over the top bar when the page scrolls on a phone. */
+    isolation: isolate;
+}
+
+#map {
+    position: absolute;
+    inset: 0;
+    background: transparent;
+    font-family: var(--sans);
+}
+
+.route-pick {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    z-index: 500;          /* above the map panes, below Leaflet's popups */
+    max-width: calc(100% - 24px);
+}
+
+.route-pick select {
+    width: 280px;
+    max-width: 100%;
+    padding: 9px 34px 9px 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    background: rgba(17, 21, 27, 0.92)
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5l5-5' fill='none' stroke='%23b4bdc9' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+        no-repeat right 12px center;
+    backdrop-filter: blur(8px);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+    font-size: 13.5px;
+    font-weight: 500;
+    appearance: none;
+    cursor: pointer;
+}
+
+.route-pick select option { background: var(--surface-2); }
+
+.side {
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap);
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+}
+
+/* ---------- cards ---------- */
+
+.card {
     flex: 0 0 auto;
-    padding: 14px 16px 6px;
-    border-bottom: 1px solid var(--line);
-    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
 }
 
-.route-card h2 {
-    margin: 0 0 8px;
-    font-size: 14px;
+.card-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 16px 0;
+}
+
+.card-head h2 {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 600;
+    letter-spacing: -0.005em;
+}
+
+.stamp {
+    font: 11px/1.4 var(--mono);
+    color: var(--muted);
+    text-align: right;
+}
+
+.card-sub {
+    margin: 16px 16px 8px;
+    font-size: 12px;
     font-weight: 500;
     color: var(--muted);
 }
 
-.route-card h2 .a-route { color: var(--text); font-size: 16px; }
+/* ---------- headline numbers ---------- */
 
-.rc-dir {
-    margin-bottom: 10px;
-    padding-left: 10px;
-    border-left: 3px solid var(--layover);
+.tiles {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1px;
+    margin: 12px 16px 0;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--line);       /* shows through the 1px gaps as the dividing lines */
+    overflow: hidden;
 }
 
-.rc-dir.severe-bunching { border-left-color: var(--severe-bunching); }
-.rc-dir.bunching        { border-left-color: var(--bunching); }
-.rc-dir.on-schedule     { border-left-color: var(--on-schedule); }
-.rc-dir.gapping         { border-left-color: var(--gapping); }
-.rc-dir.severe-gapping  { border-left-color: var(--severe-gapping); }
+.tile {
+    display: flex;
+    flex-direction: column;
+    padding: 11px 12px 10px;
+    background: var(--surface);
+    min-width: 0;
+}
+
+.tile-label { font-size: 12px; color: var(--text-2); }
+
+.tile-value {
+    margin-top: 2px;
+    font-size: 26px;
+    font-weight: 600;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+}
+
+.tile-note {
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* ---------- the mix: share of directions in each state ---------- */
+
+.mix {
+    display: flex;
+    gap: 2px;
+    height: 8px;
+    margin: 0 16px;
+}
+
+.mix i {
+    min-width: 3px;
+    border-radius: 2px;
+    background: var(--layover);
+}
+
+.mix i:first-child { border-radius: 4px 2px 2px 4px; }
+.mix i:last-child { border-radius: 2px 4px 4px 2px; }
+.mix i:only-child { border-radius: 4px; }
+.mix.empty-mix { background: var(--surface-3); border-radius: 4px; }
+
+.legend {
+    margin: 10px 0 0;
+    padding: 0 16px 14px;
+    list-style: none;
+}
+
+.legend li {
+    display: grid;
+    grid-template-columns: 9px auto 1fr auto;
+    align-items: baseline;
+    column-gap: 9px;
+    padding: 3px 0;
+    font-size: 12.5px;
+}
+
+.legend li span { color: var(--text); white-space: nowrap; }
+.legend li em { font-style: normal; font-size: 11.5px; color: var(--muted); min-width: 0; }
+.legend li b { font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.legend .sw { align-self: center; }
+
+.sw {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--layover);
+}
+
+.severe-bunching { --status: var(--severe-bunching); }
+.bunching        { --status: var(--bunching); }
+.on-schedule     { --status: var(--on-schedule); }
+.gapping         { --status: var(--gapping); }
+.severe-gapping  { --status: var(--severe-gapping); }
+.layover         { --status: var(--layover); }
+
+.sw.severe-bunching, .sw.bunching, .sw.on-schedule, .sw.gapping, .sw.severe-gapping,
+.mix i[class], .scale-bar i { background: var(--status, var(--layover)); }
+
+/*
+ * A state is always a dot AND a word. The word stays in ordinary text colour: light blue or
+ * amber type on a dark ground is hard to read, and colour alone tells a colour-blind reader
+ * nothing.
+ */
+.chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text);
+    white-space: nowrap;
+}
+
+.chip::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--status, var(--layover));
+}
+
+.chip.quiet { color: var(--muted); font-weight: 400; }
+.chip.quiet::before { display: none; }
+
+.badge {
+    display: inline-block;
+    min-width: 30px;
+    padding: 1px 7px;
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    background: var(--surface-3);
+    font-size: 12.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+}
+
+/* ---------- the meter: observed gap against scheduled gap ---------- */
+
+/*
+ * The middle of the track is "exactly as scheduled". The bar grows left when two buses are
+ * closer than that and right when they are further apart; the four ticks are the thresholds
+ * between states. The scale is logarithmic, so half the gap and double the gap sit the same
+ * distance from the middle.
+ */
+.meter {
+    position: relative;
+    height: 6px;
+    margin: 9px 0 7px;
+    border-radius: 3px;
+    background: var(--surface-3);
+}
+
+.meter .m-fill {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border-radius: 3px;
+    background: var(--status, var(--layover));
+}
+
+.meter .m-tick {
+    position: absolute;
+    top: -2px;
+    bottom: -2px;
+    width: 1px;
+    background: var(--line-strong);
+}
+
+.meter .m-mid {
+    position: absolute;
+    top: -3px;
+    bottom: -3px;
+    left: 50%;
+    width: 2px;
+    margin-left: -1px;
+    border-radius: 1px;
+    background: var(--text-2);
+}
+
+/* ---------- problems ---------- */
+
+.alerts {
+    margin: 8px 0 0;
+    padding: 0 6px 6px;
+    list-style: none;
+}
+
+.alerts li {
+    padding: 11px 10px 10px;
+    border-radius: 10px;
+    cursor: pointer;
+}
+
+.alerts li + li { margin-top: 1px; box-shadow: 0 -1px 0 var(--line); }
+.alerts li:hover { background: var(--surface-2); box-shadow: none; }
+.alerts li:hover + li { box-shadow: none; }
+
+.a-top {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+}
+
+.a-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    color: var(--text-2);
+}
+
+.a-meta {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.a-meta b { font-weight: 500; color: var(--text-2); }
+.a-meta .sep { margin: 0 6px; opacity: 0.5; }
+.a-easing { color: var(--text-2); }
+
+.empty {
+    padding: 14px 16px 18px;
+    color: var(--muted);
+    font-size: 12.5px;
+}
+
+.card-foot {
+    margin: 0;
+    padding: 10px 16px 13px;
+    border-top: 1px solid var(--line);
+    font-size: 11.5px;
+    color: var(--muted);
+}
+
+/* ---------- route card: one route, in words ---------- */
+
+.route-card { padding: 14px 16px 6px; }
+
+.route-card h2 {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin: 0 0 12px;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.route-card h2 .badge { font-size: 13.5px; }
+.route-card h2 span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.rc-dir { padding: 11px 0 10px; border-top: 1px solid var(--line); }
 
 .rc-top {
     display: flex;
-    align-items: baseline;
-    gap: 8px;
+    align-items: center;
+    gap: 10px;
 }
 
 .rc-toward {
@@ -399,45 +563,336 @@ main {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-weight: 600;
     font-size: 13px;
+    font-weight: 500;
 }
-
-.rc-status { font-size: 12px; font-weight: 600; white-space: nowrap; }
 
 .rc-line {
-    margin: 3px 0 0;
-    font-size: 12px;
-    line-height: 1.45;
-    color: #b9c3d0;
+    margin: 5px 0 0;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--text-2);
 }
 
-.hint.fine { opacity: 0.85; }
-.hint a { color: #9fb0c4; }
+/* ---------- small print under the cards ---------- */
 
-/* The header and the notice take whatever height they need; the map and panel share the rest. */
-html, body { display: flex; flex-direction: column; }
-#bar, .notice { flex: 0 0 auto; }
-main { flex: 1 1 auto; min-height: 0; height: auto; }
+.colophon {
+    margin: 0;
+    padding: 2px 6px 10px;
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--muted);
+}
+
+.linklike {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text-2);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+}
+
+.linklike:hover { color: var(--text); }
+
+/* ---------- map furniture ---------- */
+
+/* OpenStreetMap's standard tiles are light. Inverting them and rotating the hue back gives a dark
+   map with the colours roughly where they were - water still blue, parks still green - without
+   needing a second tile provider. Turned well down, so the streets are context and the buses are
+   the subject. Only the tile pane is filtered; the bus dots sit above it. */
+.leaflet-tile-pane {
+    filter: invert(1) hue-rotate(180deg) brightness(0.82) contrast(0.92) saturate(0.32);
+}
+
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip {
+    background: var(--surface-2);
+    color: var(--text);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+}
+
+.leaflet-popup-content-wrapper { border: 1px solid var(--line-strong); border-radius: 12px; }
+.leaflet-popup-content { margin: 12px 14px; font: 12.5px/1.55 var(--sans); min-width: 190px; }
+.leaflet-container a.leaflet-popup-close-button { color: var(--muted); }
+
+.pop-title { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-weight: 600; font-size: 13px; }
+.pop-rows { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin: 0; }
+.pop-rows dt { color: var(--muted); }
+.pop-rows dd { margin: 0; }
+
+.leaflet-control-attribution {
+    background: rgba(11, 14, 19, 0.78) !important;
+    color: var(--muted) !important;
+    font: 10.5px var(--sans) !important;
+    border-radius: 6px 0 0 0;
+}
+
+.leaflet-control-attribution a { color: var(--text-2) !important; }
+
+.leaflet-bar { border: 1px solid var(--line-strong) !important; border-radius: 10px !important; overflow: hidden; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35) !important; }
+.leaflet-bar a { background: rgba(17, 21, 27, 0.92); color: var(--text); border-bottom-color: var(--line); }
+.leaflet-bar a:hover { background: var(--surface-3); color: var(--text); }
+.leaflet-bar a.leaflet-disabled { background: rgba(17, 21, 27, 0.92); color: var(--line-strong); }
+
+/* ---------- the "about this project" sheet ---------- */
+
+.sheet {
+    width: min(780px, 100vw);
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    margin: 0 0 0 auto;
+    padding: 0;
+    border: 0;
+    border-left: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--text);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+}
+
+.sheet::backdrop { background: rgba(5, 7, 10, 0.62); backdrop-filter: blur(2px); }
+.sheet[open] { animation: sheet-in 0.22s ease-out; }
+@keyframes sheet-in { from { transform: translateX(24px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .sheet[open] { animation: none; } .conn.connecting i { animation: none; } }
+
+.sheet-bar {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px 10px 28px;
+    border-bottom: 1px solid var(--line);
+    background: rgba(17, 21, 27, 0.92);
+    backdrop-filter: blur(8px);
+}
+
+.sheet-nav { display: flex; gap: 2px; margin-left: -10px; }
+
+.sheet-nav button,
+.sheet-close {
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-2);
+    cursor: pointer;
+}
+
+.sheet-nav button:hover,
+.sheet-close:hover { background: var(--surface-3); color: var(--text); }
+.sheet-close { margin-left: auto; border: 1px solid var(--line-strong); }
+
+.paper {
+    max-width: 660px;
+    margin: 0 auto;
+    padding: 34px 28px 64px;
+    font-size: 15px;
+    line-height: 1.65;
+    color: var(--text-2);
+}
+
+.paper section { scroll-margin-top: 64px; }
+.paper-head { scroll-margin-top: 64px; }
+
+.eyebrow {
+    margin: 0 0 10px;
+    font: 500 11.5px/1.4 var(--mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.paper h1 {
+    margin: 0 0 22px;
+    font-size: 30px;
+    font-weight: 650;
+    line-height: 1.18;
+    letter-spacing: -0.025em;
+    color: var(--text);
+    text-wrap: balance;
+}
+
+.facts {
+    display: grid;
+    grid-template-columns: repeat(4, auto);
+    justify-content: space-between;
+    gap: 14px 20px;
+    margin: 0 0 24px;
+    padding: 14px 0;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+}
+
+.facts dt { font: 500 10.5px/1.4 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 3px 0 0; font-size: 13px; color: var(--text); }
+
+.lede { margin: 0; font-size: 16.5px; line-height: 1.6; color: var(--text); }
+
+.paper h2 {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    margin: 46px 0 16px;
+    padding-top: 22px;
+    border-top: 1px solid var(--line);
+    font-size: 20px;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+    color: var(--text);
+}
+
+.paper h2 .num { font: 500 13px var(--mono); color: var(--muted); }
+
+.paper h3 { margin: 0 0 4px; font-size: 15px; font-weight: 600; color: var(--text); }
+.paper h3.minor { margin: 26px 0 8px; font-size: 13.5px; }
+.paper p { margin: 0 0 14px; }
+.paper b { font-weight: 600; color: var(--text); }
+
+.steps {
+    margin: 0 0 28px;
+    padding: 0;
+    list-style: none;
+    counter-reset: step;
+}
+
+.steps li {
+    position: relative;
+    padding: 0 0 4px 44px;
+    counter-increment: step;
+}
+
+.steps li::before {
+    content: counter(step, decimal-leading-zero);
+    position: absolute;
+    left: 0;
+    top: 2px;
+    font: 500 12.5px var(--mono);
+    color: var(--muted);
+}
+
+.steps li::after {
+    content: "";
+    position: absolute;
+    left: 8px;
+    top: 26px;
+    bottom: 8px;
+    width: 1px;
+    background: var(--line);
+}
+
+.steps li:last-child::after { display: none; }
+
+.figure {
+    margin: 0 0 8px;
+    padding: 22px 22px 16px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--bg);
+}
+
+.scale { margin-bottom: 30px; }
+.scale-bar { display: flex; gap: 2px; height: 10px; }
+.scale-bar i { border-radius: 2px; }
+.scale-bar i:first-child { border-radius: 5px 2px 2px 5px; }
+.scale-bar i:last-child { border-radius: 2px 5px 5px 2px; }
+
+.scale-ticks { position: relative; height: 18px; margin-top: 7px; }
+.scale-ticks span {
+    position: absolute;
+    transform: translateX(-50%);
+    font: 11.5px var(--mono);
+    color: var(--muted);
+}
+.scale-ticks span:first-child { transform: none; }
+.scale-ticks span:last-child { transform: translateX(-100%); }
+
+figcaption { margin-top: 14px; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+figcaption b { color: var(--text-2); }
+
+.plain {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 0 0 16px;
+    font-size: 13.5px;
+    line-height: 1.45;
+}
+
+.plain th {
+    padding: 0 12px 8px 0;
+    border-bottom: 1px solid var(--line-strong);
+    font: 500 10.5px/1.4 var(--mono);
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    text-align: left;
+    color: var(--muted);
+}
+
+.plain td {
+    padding: 9px 12px 9px 0;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+    color: var(--text-2);
+}
+
+.plain td:first-child { color: var(--text); }
+.plain tr:last-child td { border-bottom: 0; }
+.plain .sw { margin-right: 8px; }
+.plain.narrow td:last-child { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--text); padding-right: 0; }
+.plain.narrow td:first-child { color: var(--text-2); }
+.figure .plain { margin-bottom: 0; }
+
+.limits { margin: 0 0 22px; padding: 0; list-style: none; }
+.limits li { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.limits li:first-child { padding-top: 0; }
+
+.smallprint { font-size: 13px; color: var(--muted); }
+
+/* ---------- narrower screens ---------- */
+
+@media (max-width: 1100px) {
+    .workspace { grid-template-columns: minmax(0, 1fr) 348px; }
+    .brand-sub { display: none; }
+}
 
 /* ---------- phones ---------- */
 
 @media (max-width: 820px) {
-    main { flex-direction: column; }
-    #panel { width: 100%; border-left: none; border-top: 1px solid var(--line); max-height: 46%; }
+    /* The page scrolls as a whole: map first, then everything about it. */
+    html, body { height: auto; }
+    body { display: block; }
 
-    #bar { height: auto; min-height: 52px; padding: 8px 12px; gap: 10px 12px; flex-wrap: wrap; }
-    #bar .sub { display: none; }
-    .route-pick { flex: 1 1 150px; min-width: 0; }
-    .route-pick select { width: 100%; max-width: none; font-size: 16px; }   /* 16px stops iOS zooming on focus */
-    .stats { gap: 12px; margin-left: 0; }
-    .stat span { display: none; }
-    .stat b { font-size: 15px; }
-    .stat:not(.alerting) { display: none; }
-    .stat.alerting::after { content: "problems"; font-size: 11px; color: var(--muted); }
+    .topbar { gap: 10px; padding: 0 12px; position: sticky; top: 0; z-index: 1000; }
+    .topnav { gap: 0; }
+    .topnav a, .topnav button[data-about="data"] { display: none; }
+    .topnav button { padding: 6px 8px; }
 
-    /* On a phone the legend is reference material; the alerts are the point. Let it scroll away. */
-    #panel { overflow-y: auto; }
-    #alerts { overflow-y: visible; flex: 0 0 auto; }
-    #alerts li { padding: 13px 14px; }
+    .workspace { display: block; padding: 10px; }
+    .map-card { height: 58vh; min-height: 340px; margin-bottom: 10px; }
+    .side { overflow: visible; gap: 10px; }
+
+    .route-pick { right: 12px; }
+    .route-pick select { width: 100%; font-size: 16px; }   /* 16px stops iOS zooming on focus */
+
+    .alerts li { padding: 13px 10px 12px; }
+
+    .sheet { width: 100vw; border-left: 0; }
+    .sheet-bar { padding-left: 16px; }
+    .paper { padding: 26px 18px 56px; }
+    .paper h1 { font-size: 25px; }
+    .facts { grid-template-columns: 1fr 1fr; justify-content: start; }
+    .figure { padding: 18px 14px 14px; }
+    .plain { font-size: 13px; }
+}
+
+@media (max-width: 400px) {
+    .brand-mark { display: none; }
+    .conn { padding: 4px 9px; font-size: 10.5px; }
 }

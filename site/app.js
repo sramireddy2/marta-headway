@@ -42,7 +42,9 @@ function cssClass(status) {
 
 // preferCanvas draws every marker into one <canvas> rather than one SVG node each, which is the
 // difference between a phone staying responsive and a phone spending its life in layout.
-const map = L.map('map', { preferCanvas: true, zoomControl: true }).setView([33.755, -84.39], 11);
+const map = L.map('map', { preferCanvas: true, zoomControl: false }).setView([33.755, -84.39], 11);
+// Bottom right, out of the way of the route picker that sits over the map's top-left corner.
+L.control.zoom({ position: 'bottomright' }).addTo(map);
 
 L.tileLayer(TILE_URL, {
     maxZoom: 19,
@@ -143,7 +145,9 @@ function render() {
             marker = L.circleMarker(position, { radius: 5, weight: 1.5 });
             // A function, not a string: built when someone opens the popup, from whatever the
             // marker holds at that moment, instead of for every bus on every update.
-            marker.bindPopup(() => popupHtml(marker.$bus, marker.$info, marker.$stale));
+            // The padding keeps an opened popup clear of the route picker in the top-left corner.
+            marker.bindPopup(() => popupHtml(marker.$bus, marker.$info, marker.$stale),
+                { autoPanPaddingTopLeft: [12, 68], autoPanPaddingBottomRight: [12, 12] });
             marker.addTo(map);
             markers.set(bus.vehicleId, marker);
         } else {
@@ -156,12 +160,15 @@ function render() {
         marker.$stale = stale;
         // A bus with no verdict is still a bus someone is waiting for. It gets a light outline so
         // it stays findable on the map instead of fading into the streets.
+        // The two severe states are drawn larger as well as in their own colour, so they can be
+        // told from their milder neighbours by size - colour is never the only clue.
+        const severe = status === 'SEVERE_BUNCHING' || status === 'SEVERE_GAPPING';
         marker.setStyle({
-            color: ringed ? '#ffffff' : status ? colour : '#aeb8c4',
-            weight: ringed ? 2 : 1.5,
+            color: ringed ? '#ffffff' : status ? '#0b0e13' : '#aeb8c4',
+            weight: ringed ? 2 : status ? 1 : 1.5,
             fillColor: colour,
-            fillOpacity: status ? 0.9 : 0.7,
-            radius: ringed ? 7 : 5
+            fillOpacity: status ? 0.95 : 0.7,
+            radius: ringed ? 7.5 : severe ? 6.5 : 5
         });
     }
 
@@ -185,15 +192,12 @@ function render() {
 function popupHtml(bus, info, stale) {
     const route = info && info.route;
     const status = info && !stale ? info.status : null;
-    const rows = ['<b>Bus ' + esc(bus.vehicleId) + '</b><br>'];
+    const rows = [];
 
-    rows.push(row('Route', bus.routeShortName
-        ? esc(bus.routeShortName + (bus.routeLongName ? ' — ' + bus.routeLongName : ''))
-        : esc(bus.routeId)));
+    rows.push(row('Route', esc(bus.routeLongName || bus.routeShortName || bus.routeId)));
     if (bus.headsign) rows.push(row('Toward', esc(bus.headsign)));
     if (status) {
-        rows.push(row('Status', '<span style="color:' + (COLOUR[status] || UNKNOWN) + '">'
-            + esc(LABEL[status] || status) + '</span>'));
+        rows.push(row('Status', chip(status)));
     } else if (bus.offRoute) {
         rows.push(row('Status', 'off its route, probably not in service'));
     } else if (stale) {
@@ -206,10 +210,45 @@ function popupHtml(bus, info, stale) {
         rows.push(row('Speed', Math.round(bus.speedMetersPerSecond * 2.23694) + ' mph'));
     }
     rows.push(row('Seen', ago(bus.timestampMs) + ' ago'));
-    return rows.join('');
+    return '<div class="pop-title">'
+        + (bus.routeShortName ? '<span class="badge">' + esc(bus.routeShortName) + '</span>' : '')
+        + 'Bus ' + esc(bus.vehicleId) + '</div>'
+        + '<dl class="pop-rows">' + rows.join('') + '</dl>';
 }
 
-const row = (key, value) => '<span class="k">' + key + '</span>' + value + '<br>';
+const row = (key, value) => '<dt>' + key + '</dt><dd>' + value + '</dd>';
+
+/** A state as a coloured dot and its name. The name stays in text colour; the dot carries the hue. */
+function chip(status) {
+    return '<span class="chip ' + cssClass(status) + '">' + esc(LABEL[status] || status) + '</span>';
+}
+
+/*
+ * The meter under a verdict: how the observed gap compares with the scheduled one.
+ *
+ * The middle is "exactly as scheduled". The scale is logarithmic and runs from an eighth of the
+ * scheduled gap to eight times it, so half and double sit the same distance either side.
+ */
+const METER_OCTAVES = 3;
+const METER_TICKS = [0.25, 0.5, 1.5, 2.5];
+
+function meterPosition(ratio) {
+    const octaves = Math.log2(Math.max(1e-6, ratio));
+    return 50 + 50 * Math.max(-1, Math.min(1, octaves / METER_OCTAVES));
+}
+
+function meter(ratio, status) {
+    if (ratio == null || !status) return '';
+    const at = meterPosition(ratio);
+    const left = Math.min(at, 50);
+    const width = Math.max(1.5, Math.abs(at - 50));
+    const times = ratio >= 10 ? Math.round(ratio) : ratio.toFixed(1);
+    return '<div class="meter ' + cssClass(status) + '" role="img" aria-label="Observed gap is '
+        + times + ' times the scheduled gap" title="' + times + '× the scheduled gap">'
+        + METER_TICKS.map(t => '<i class="m-tick" style="left:' + meterPosition(t).toFixed(1) + '%"></i>').join('')
+        + '<i class="m-fill" style="left:' + (at < 50 ? left : 50).toFixed(1) + '%;width:' + width.toFixed(1) + '%"></i>'
+        + '<i class="m-mid"></i></div>';
+}
 
 // ---------------------------------------------------------------- plain language
 
@@ -268,19 +307,22 @@ function renderRouteCard() {
     const route = timetable.routes.find(r => r.shortName === selectedRoute);
     const records = snapshot ? snapshot.routes.filter(r => r.routeShortName === selectedRoute) : [];
 
-    let html = '<h2><span class="a-route">' + esc(selectedRoute) + '</span> '
-        + esc(route ? route.longName : '') + '</h2>';
+    let html = '<h2><span class="badge">' + esc(selectedRoute) + '</span><span>'
+        + esc(route ? route.longName : '') + '</span></h2>';
     if (!records.length) {
-        html += '<p class="rc-line">No buses are reporting on this route right now.</p>';
+        html += '<div class="rc-dir"><p class="rc-line">No buses are reporting on this route right now.</p></div>';
     }
     for (const record of records) {
         const status = record.vehicleCount >= 2 ? record.status : null;
         const buses = record.vehicleCount + record.layoverVehicles.length;
-        html += '<div class="rc-dir ' + cssClass(status) + '">'
+        html += '<div class="rc-dir">'
             + '<div class="rc-top"><span class="rc-toward">'
             + esc(record.headsign ? 'Toward ' + record.headsign : 'Direction ' + record.directionId)
-            + '</span><span class="rc-status" style="color:' + (status ? COLOUR[status] : UNKNOWN) + '">'
-            + esc(status ? LABEL[status] : buses + (buses === 1 ? ' bus' : ' buses')) + '</span></div>'
+            + '</span>'
+            + (status ? chip(status)
+                : '<span class="chip quiet">' + buses + (buses === 1 ? ' bus' : ' buses') + '</span>')
+            + '</div>'
+            + (status ? meter(record.headwayRatio, status) : '')
             + '<p class="rc-line">' + esc(explain(record)) + '</p></div>';
     }
     if (html !== routeCardSignature) {
@@ -294,6 +336,8 @@ function renderRouteCard() {
 
 const alertList = document.getElementById('alerts');
 const alertsEmpty = document.getElementById('alerts-empty');
+const alertsHint = document.getElementById('alerts-hint');
+const alertsCount = document.getElementById('problems-count');
 let alertSignature = null;
 
 // Rebuilt only when something a row shows has changed: rebuilding every update would reset the
@@ -306,33 +350,33 @@ function renderAlerts(alerts) {
     alertSignature = signature;
 
     alertsEmpty.style.display = alerts.length ? 'none' : 'block';
+    alertsHint.hidden = !alerts.length;
+    set(alertsCount, alerts.length ? alerts.length + ' open' : '');
     alertList.textContent = '';
 
     for (const alert of alerts) {
         const li = document.createElement('li');
-        li.className = cssClass(alert.worstStatus);
         li.tabIndex = 0;
 
         const recovering = alert.status !== alert.worstStatus;
-        const top = document.createElement('div');
-        top.className = 'a-top';
-        top.innerHTML =
-            '<span class="a-route">' + esc(alert.routeShortName || alert.headwayGroup) + '</span>'
-            + '<span class="a-name">' + esc(alert.headsign ? 'toward ' + alert.headsign : alert.routeLongName || '') + '</span>'
-            + '<span class="a-ratio" style="color:' + (COLOUR[alert.worstStatus] || UNKNOWN) + '">'
-            + esc(LABEL[alert.worstStatus] || '') + '</span>';
-
-        const meta = document.createElement('div');
-        meta.className = 'a-meta';
         const seconds = durationSeconds(alert);
-        meta.innerHTML =
-            (alert.gapMetres != null ? 'closest pair ' + distance(alert.gapMetres) + ' apart' : '')
-            + (alert.scheduledHeadwaySeconds ? '<span class="sep">|</span>scheduled every ' + minutes(alert.scheduledHeadwaySeconds) : '')
+        const scheduled = alert.scheduledHeadwaySeconds;
+        const sep = '<span class="sep">·</span>';
+        li.innerHTML =
+            '<div class="a-top">'
+            + '<span class="badge">' + esc(alert.routeShortName || alert.headwayGroup) + '</span>'
+            + '<span class="a-name">' + esc(alert.headsign ? 'toward ' + alert.headsign : alert.routeLongName || '') + '</span>'
+            + chip(alert.worstStatus)
+            + '</div>'
+            + meter(alert.ratio, alert.status || alert.worstStatus)
+            + '<div class="a-meta">'
+            + (alert.gapMetres != null ? '<b>' + distance(alert.gapMetres) + '</b> apart' : '')
+            + (scheduled && alert.ratio != null ? sep + 'about <b>' + minutes(alert.ratio * scheduled) + '</b>, scheduled ' + minutes(scheduled) : '')
             // "at least": this page only knows how long IT has been watching, not when it began.
-            + (seconds >= 60 ? '<span class="sep">|</span>for at least ' + minutes(seconds) : '')
-            + (recovering ? '<span class="sep">|</span><span class="a-recovering">easing</span>' : '');
+            + (seconds >= 60 ? sep + 'for at least ' + minutes(seconds) : '')
+            + (recovering ? sep + '<span class="a-easing">easing</span>' : '')
+            + '</div>';
 
-        li.append(top, meta);
         const go = () => locate(alert);
         li.addEventListener('click', go);
         li.addEventListener('keydown', event => { if (event.key === 'Enter') go(); });
@@ -353,16 +397,67 @@ function locate(alert) {
 
 const stats = {
     buses: document.getElementById('stat-buses'),
-    routes: document.getElementById('stat-routes'),
-    alerts: document.getElementById('stat-alerts')
+    routesNote: document.getElementById('stat-routes-note'),
+    measured: document.getElementById('stat-measured'),
+    measuredNote: document.getElementById('stat-measured-note'),
+    even: document.getElementById('stat-even'),
+    alerts: document.getElementById('stat-alerts'),
+    stamp: document.getElementById('stamp')
 };
+const mix = document.getElementById('mix');
+const legendCounts = new Map();
+for (const node of document.querySelectorAll('#legend [data-count]')) legendCounts.set(node.dataset.count, node);
+let mixSignature = '';
+
+const stampFormat = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', second: '2-digit'
+});
+
+/** The order the states are drawn in: closest together on the left, furthest apart on the right. */
+const MIX_ORDER = ['SEVERE_BUNCHING', 'BUNCHING', 'ON_SCHEDULE', 'GAPPING', 'SEVERE_GAPPING', 'NONE'];
 
 function renderStats() {
     const running = new Set();
     for (const bus of snapshot.vehicles) if (bus.routeShortName) running.add(bus.routeShortName);
+
+    // One count per route-and-direction, by the state it is in at this moment.
+    const counts = Object.fromEntries(MIX_ORDER.map(key => [key, 0]));
+    for (const route of snapshot.routes) {
+        const status = route.vehicleCount >= 2 ? route.status : null;
+        counts[status && status in counts ? status : 'NONE']++;
+    }
+    const directions = snapshot.routes.length;
+    const measured = directions - counts.NONE;
+
     set(stats.buses, snapshot.vehicles.length);
-    set(stats.routes, running.size);
+    set(stats.routesNote, 'on ' + running.size + (running.size === 1 ? ' route' : ' routes'));
+    set(stats.measured, measured);
+    set(stats.measuredNote, 'of ' + directions + ' with buses out');
+    set(stats.even, measured ? Math.round(100 * counts.ON_SCHEDULE / measured) + '%' : '–');
     set(stats.alerts, snapshot.alerts.length);
+    set(stats.stamp, stampFormat.format(new Date(snapshot.generatedAtMs)) + ' ET');
+
+    for (const key of MIX_ORDER) set(legendCounts.get(key), counts[key]);
+
+    // Rebuilt only when a count changes, so a hover tooltip is not torn down every 20 seconds.
+    const signature = MIX_ORDER.map(key => counts[key]).join(',');
+    if (signature === mixSignature) return;
+    mixSignature = signature;
+    mix.textContent = '';
+    mix.classList.toggle('empty-mix', directions === 0);
+    const parts = [];
+    for (const key of MIX_ORDER) {
+        if (!counts[key]) continue;
+        const name = key === 'NONE' ? 'no verdict' : LABEL[key];
+        const share = Math.round(100 * counts[key] / directions);
+        const segment = document.createElement('i');
+        if (key !== 'NONE') segment.className = cssClass(key);
+        segment.style.flex = counts[key] + ' 0 0';
+        segment.title = name + ': ' + counts[key] + ' of ' + directions + ' (' + share + '%)';
+        mix.append(segment);
+        parts.push(counts[key] + ' ' + name);
+    }
+    mix.setAttribute('aria-label', 'Directions by state: ' + (parts.join(', ') || 'none reporting'));
 }
 
 function set(node, value) {
@@ -459,6 +554,46 @@ function drawRoute(fit) {
     }
 }
 
+// ---------------------------------------------------------------- about this project
+
+const about = document.getElementById('about');
+
+/** Opens the sheet at one of its sections. */
+function openAbout(section) {
+    if (!about.open) about.showModal();
+    const target = document.getElementById('sec-' + section);
+    if (target) target.scrollIntoView({ block: 'start' });
+    else about.scrollTop = 0;
+}
+
+for (const button of document.querySelectorAll('[data-about]')) {
+    button.addEventListener('click', () => openAbout(button.dataset.about));
+}
+for (const button of about.querySelectorAll('[data-section]')) {
+    button.addEventListener('click', () => {
+        document.getElementById('sec-' + button.dataset.section)
+            .scrollIntoView({ block: 'start', behavior: 'smooth' });
+    });
+}
+about.querySelector('[data-close]').addEventListener('click', () => about.close());
+// A click on the dimmed area beside the sheet lands on the dialog element itself.
+about.addEventListener('click', event => { if (event.target === about) about.close(); });
+
+/** The facts in the sheet that depend on which timetable this copy of the site was built with. */
+function fillFacts() {
+    const day = key => new Date(Date.UTC(+key.slice(0, 4), +key.slice(4, 6) - 1, +key.slice(6, 8)))
+        .toLocaleDateString('en-US', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
+    set(document.getElementById('fact-routes'), timetable.routes.length);
+    if (timetable.validFrom && timetable.validTo) {
+        set(document.getElementById('fact-valid'), day(timetable.validFrom) + ' to ' + day(timetable.validTo));
+    }
+    const built = new Date(timetable.generatedAt);
+    if (!isNaN(built)) {
+        set(document.getElementById('fact-built'), 'was built on '
+            + built.toLocaleDateString('en-US', { timeZone: 'America/New_York', day: 'numeric', month: 'short', year: 'numeric' }));
+    }
+}
+
 // ---------------------------------------------------------------- loading and polling
 
 async function loadJson(path) {
@@ -482,6 +617,7 @@ async function start() {
     }
 
     fillRoutePicker();
+    fillFacts();
     drawRoute(true);
 
     if (!timetable.covers(agencyClock(Date.now()).dateKey)) {

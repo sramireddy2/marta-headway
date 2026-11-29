@@ -3,9 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Headway — Atlanta bus bunching, live</title>
+<title>Headway — bus spacing in Atlanta, measured live</title>
 <meta name="description" content="See where Atlanta's buses are right now, which routes are bunched up, and where a long gap has opened. An independent project built on MARTA's public data.">
-<meta name="theme-color" content="#171b21">
+<meta name="theme-color" content="#0b0e13">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Headway — bus spacing in Atlanta, measured live">
+<meta property="og:description" content="Which Atlanta bus routes are bunched up right now, and where a long gap has opened. Built on MARTA's public data.">
+<meta property="og:url" content="https://sramireddy2.github.io/marta-headway/">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0e13'/%3E%3Cpath d='M5 16h22' stroke='%23364152' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='8' cy='16' r='3.4' fill='%23ff5a52'/%3E%3Ccircle cx='14' cy='16' r='3.4' fill='%23ff5a52'/%3E%3Ccircle cx='25' cy='16' r='3.4' fill='%233ddc97'/%3E%3C/svg%3E">
 
 <!--
   The feed relay only answers the secure address of this site. Someone who arrives on plain http
@@ -17,6 +23,11 @@
     location.replace('https://' + location.host + location.pathname + location.search + location.hash);
   }
 </script>
+
+<!-- Typefaces. If these fail to load the page falls back to the system fonts and loses nothing. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap">
 
 <!--
   Leaflet from a CDN, pinned to an exact version and guarded by a Subresource Integrity hash, so a
@@ -31,21 +42,23 @@
 </head>
 <body>
 
-<header id="bar">
-  <h1>Headway<span class="sub">Atlanta buses, live</span></h1>
+<header class="topbar">
+  <a class="brand" href="./" aria-label="Headway, home">
+    <svg class="brand-mark" viewBox="0 0 34 16" aria-hidden="true">
+      <path d="M2 8h30" />
+      <circle class="close" cx="5" cy="8" r="3.4" />
+      <circle class="close" cx="12" cy="8" r="3.4" />
+      <circle class="even" cx="28" cy="8" r="3.4" />
+    </svg>
+    <span class="brand-name">Headway</span>
+    <span class="brand-sub">Bus spacing in Atlanta, measured live</span>
+  </a>
 
-  <label class="route-pick">
-    <span class="visually-hidden">Show one route</span>
-    <select id="route-filter">
-      <option value="">All routes</option>
-    </select>
-  </label>
-
-  <div class="stats">
-    <div class="stat"><b id="stat-buses">–</b><span>buses</span></div>
-    <div class="stat"><b id="stat-routes">–</b><span>routes</span></div>
-    <div class="stat alerting"><b id="stat-alerts">–</b><span>problems</span></div>
-  </div>
+  <nav class="topnav" aria-label="About this project">
+    <button type="button" data-about="method">Method</button>
+    <button type="button" data-about="data">Data &amp; limits</button>
+    <a href="https://github.com/sramireddy2/marta-headway" rel="noopener">Source</a>
+  </nav>
 
   <div id="conn" class="conn connecting" role="status">
     <i></i><span id="conn-text">loading</span>
@@ -54,37 +67,246 @@
 
 <div id="notice" class="notice" hidden></div>
 
-<main>
-  <div id="map"></div>
+<main class="workspace">
+  <section class="map-card" aria-label="Map of buses">
+    <div id="map"></div>
+    <label class="route-pick">
+      <span class="visually-hidden">Show one route</span>
+      <select id="route-filter">
+        <option value="">All routes</option>
+      </select>
+    </label>
+  </section>
 
-  <aside id="panel">
-    <section id="route-card" class="route-card" hidden></section>
+  <aside id="panel" class="side">
 
-    <div class="panel-head">
-      <h2>Problems right now</h2>
-      <p class="hint">One row per route and direction. Tap a row to see the buses involved.</p>
-    </div>
-    <ul id="alerts"></ul>
-    <div id="alerts-empty" class="empty">No route is bunched or gapped right now.</div>
+    <section class="card" aria-labelledby="network-title">
+      <header class="card-head">
+        <h2 id="network-title">Network right now</h2>
+        <span class="stamp" id="stamp">–</span>
+      </header>
 
-    <div class="legend">
-      <div><i class="sw severe-bunching"></i> running together <span>&le; &frac14; of the gap</span></div>
-      <div><i class="sw bunching"></i> bunched <span>&le; &frac12;</span></div>
-      <div><i class="sw on-schedule"></i> evenly spaced</div>
-      <div><i class="sw gapping"></i> spread out <span>&ge; 1&frac12;&times;</span></div>
-      <div><i class="sw severe-gapping"></i> long gap <span>&ge; 2&frac12;&times;</span></div>
-      <div><i class="sw layover"></i> waiting at the end of the line, or cannot say</div>
-      <p class="hint">
-        Spacing between buses compared with what the timetable implies.
-        Positions come from MARTA's public feed and are usually 10&ndash;30 seconds old.
-      </p>
-      <p class="hint fine">
-        An independent project. Not affiliated with or endorsed by MARTA.
-        <a href="https://github.com/sramireddy2/marta-headway" rel="noopener">How it works &amp; source</a>
-      </p>
-    </div>
+      <div class="tiles">
+        <div class="tile">
+          <span class="tile-label">Buses reporting</span>
+          <b class="tile-value" id="stat-buses">–</b>
+          <span class="tile-note" id="stat-routes-note">&nbsp;</span>
+        </div>
+        <div class="tile">
+          <span class="tile-label">Directions measured</span>
+          <b class="tile-value" id="stat-measured">–</b>
+          <span class="tile-note" id="stat-measured-note">&nbsp;</span>
+        </div>
+        <div class="tile">
+          <span class="tile-label">Evenly spaced</span>
+          <b class="tile-value" id="stat-even">–</b>
+          <span class="tile-note">of measured directions</span>
+        </div>
+        <div class="tile">
+          <span class="tile-label">Problems</span>
+          <b class="tile-value" id="stat-alerts">–</b>
+          <span class="tile-note">bunched or gapped</span>
+        </div>
+      </div>
+
+      <h3 class="card-sub">Spacing, by route and direction</h3>
+      <div id="mix" class="mix" role="img" aria-label="Share of directions in each state"></div>
+      <ul class="legend" id="legend">
+        <li><i class="sw severe-bunching"></i><span>Running together</span><em>&le; &frac14; of the scheduled gap</em><b data-count="SEVERE_BUNCHING">–</b></li>
+        <li><i class="sw bunching"></i><span>Bunched</span><em>&le; &frac12;</em><b data-count="BUNCHING">–</b></li>
+        <li><i class="sw on-schedule"></i><span>Evenly spaced</span><em></em><b data-count="ON_SCHEDULE">–</b></li>
+        <li><i class="sw gapping"></i><span>Spread out</span><em>&ge; 1&frac12;&times;</em><b data-count="GAPPING">–</b></li>
+        <li><i class="sw severe-gapping"></i><span>Long gap</span><em>&ge; 2&frac12;&times;</em><b data-count="SEVERE_GAPPING">–</b></li>
+        <li><i class="sw layover"></i><span>No verdict</span><em>one bus out, or waiting at the end of the line</em><b data-count="NONE">–</b></li>
+      </ul>
+    </section>
+
+    <section id="route-card" class="card route-card" hidden></section>
+
+    <section class="card" aria-labelledby="problems-title">
+      <header class="card-head">
+        <h2 id="problems-title">Problems right now</h2>
+        <span class="stamp" id="problems-count"></span>
+      </header>
+      <ul id="alerts" class="alerts"></ul>
+      <div id="alerts-empty" class="empty">No route is bunched or gapped right now.</div>
+      <p class="card-foot" id="alerts-hint" hidden>Select a row to find those buses on the map.</p>
+    </section>
+
+    <p class="colophon">
+      Positions come from MARTA's public feed and are usually 10&ndash;30 seconds old.
+      An independent project, not affiliated with or endorsed by MARTA.
+      <button type="button" class="linklike" data-about="method">How it is measured</button>
+    </p>
   </aside>
 </main>
+
+<!-- ------------------------------------------------------------------ about this project -->
+<dialog id="about" class="sheet" aria-labelledby="about-title">
+  <div class="sheet-bar">
+    <nav class="sheet-nav" aria-label="Sections">
+      <button type="button" data-section="summary">Summary</button>
+      <button type="button" data-section="method">Method</button>
+      <button type="button" data-section="data">Data</button>
+      <button type="button" data-section="limits">Limits</button>
+    </nav>
+    <button type="button" class="sheet-close" data-close aria-label="Close">Close</button>
+  </div>
+
+  <article class="paper">
+    <header class="paper-head" id="sec-summary">
+      <p class="eyebrow">About this project</p>
+      <h1 id="about-title">How Headway measures the spacing between buses</h1>
+      <dl class="facts">
+        <div><dt>Network</dt><dd><span id="fact-routes">–</span> MARTA bus routes</dd></div>
+        <div><dt>Timetable</dt><dd id="fact-valid">–</dd></div>
+        <div><dt>Positions</dt><dd>every 20 seconds</dd></div>
+        <div><dt>Licence</dt><dd>MIT, open source</dd></div>
+      </dl>
+      <p class="lede">
+        When two buses on a frequent route end up travelling together, the riders behind them wait
+        twice as long as the timetable promises. A bus can be on time and still be part of that
+        problem, so being late is the wrong thing to measure. Headway measures the gap between
+        each bus and the one ahead of it, compares that with the gap the timetable implies, and
+        shows the result for every route, as it happens.
+      </p>
+    </header>
+
+    <section id="sec-method">
+      <h2><span class="num">1</span>Method</h2>
+      <ol class="steps">
+        <li>
+          <h3>Locate</h3>
+          <p>Every 20 seconds the page reads MARTA's live vehicle feed. Each bus is matched to its
+             scheduled trip, which says which route it is on, which way it is going and the exact
+             path it follows. Its GPS position is snapped onto that path, giving a distance along
+             the road. A bus more than 150&nbsp;m from its path is treated as out of service.</p>
+        </li>
+        <li>
+          <h3>Measure</h3>
+          <p>Buses on the same route and direction are put in order along the road, and the
+             distance between each bus and the one ahead is the gap. A bus standing still within
+             250&nbsp;m of the end of its path is on a break and is left out. On routes with
+             branches or short-turns, two buses are compared only where their paths share a road.</p>
+        </li>
+        <li>
+          <h3>Compare</h3>
+          <p>The timetable says how often a bus is meant to pass that place at that hour, and how
+             fast buses are scheduled to travel. Together they give the distance that should
+             separate two buses. The observed gap divided by that distance is the ratio: 1.0 means
+             exactly as scheduled.</p>
+        </li>
+        <li>
+          <h3>Classify</h3>
+          <p>The tightest pair on a route decides its state, because one bunched pair is a problem
+             even when every other bus is well spaced. A state that persists is shown as one
+             problem, with how long this page has been watching it.</p>
+        </li>
+      </ol>
+
+      <figure class="figure">
+        <div class="scale" aria-hidden="true">
+          <div class="scale-bar">
+            <i class="severe-bunching" style="flex:25"></i>
+            <i class="bunching" style="flex:25"></i>
+            <i class="on-schedule" style="flex:100"></i>
+            <i class="gapping" style="flex:100"></i>
+            <i class="severe-gapping" style="flex:50"></i>
+          </div>
+          <div class="scale-ticks">
+            <span style="left:0">0</span>
+            <span style="left:8.33%">&frac14;</span>
+            <span style="left:16.67%">&frac12;</span>
+            <span style="left:33.33%">1</span>
+            <span style="left:50%">1&frac12;</span>
+            <span style="left:83.33%">2&frac12;</span>
+            <span style="left:100%">3&times;</span>
+          </div>
+        </div>
+        <table class="plain">
+          <thead><tr><th>Observed gap &divide; scheduled gap</th><th>State</th><th>What a rider sees</th></tr></thead>
+          <tbody>
+            <tr><td>&frac14; or less</td><td><i class="sw severe-bunching"></i>Running together</td><td>Two buses arrive almost at once</td></tr>
+            <tr><td>&frac14; to &frac12;</td><td><i class="sw bunching"></i>Bunched</td><td>The second bus is close behind the first</td></tr>
+            <tr><td>&frac12; to 1&frac12;</td><td><i class="sw on-schedule"></i>Evenly spaced</td><td>About what the timetable says</td></tr>
+            <tr><td>1&frac12; to 2&frac12;</td><td><i class="sw gapping"></i>Spread out</td><td>A noticeably longer wait</td></tr>
+            <tr><td>2&frac12; or more</td><td><i class="sw severe-gapping"></i>Long gap</td><td>At least two and a half times the scheduled wait</td></tr>
+          </tbody>
+        </table>
+        <figcaption><b>Figure 1.</b> How a gap is classified. The scale is the ratio of the
+          distance between two buses to the distance the timetable implies.</figcaption>
+      </figure>
+    </section>
+
+    <section id="sec-data">
+      <h2><span class="num">2</span>Data</h2>
+      <table class="plain">
+        <thead><tr><th>Source</th><th>What it provides</th><th>How current</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>MARTA GTFS timetable</td>
+            <td>Routes, paths, trips and service days</td>
+            <td>Rebuilt daily; this copy <span id="fact-built">–</span></td>
+          </tr>
+          <tr>
+            <td>MARTA GTFS-realtime vehicle positions</td>
+            <td>Where each bus is and which trip it is running</td>
+            <td>Read every 20&nbsp;s; positions are typically 10&ndash;30&nbsp;s old</td>
+          </tr>
+          <tr>
+            <td>OpenStreetMap</td>
+            <td>The background map</td>
+            <td>&mdash;</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>All of the calculation runs in your browser. There is no account and the site sets no
+         cookies; the route you pick is remembered only on your own device. The only thing between
+         this page and MARTA is a small relay that passes the feed through, because the feed
+         cannot be read by a web page directly.</p>
+
+      <h3 class="minor">Settings used</h3>
+      <table class="plain narrow">
+        <tbody>
+          <tr><td>A bus position counts if it is newer than</td><td>90 seconds</td></tr>
+          <tr><td>A bus is off its route beyond</td><td>150 m from its path</td></tr>
+          <tr><td>End-of-line break</td><td>moved under 25 m, within 250 m of either end</td></tr>
+          <tr><td>Two paths share a road when within</td><td>40 m of each other</td></tr>
+          <tr><td>Scheduled frequency is taken from trips within</td><td>45 minutes of now</td></tr>
+          <tr><td>A problem is closed after</td><td>3 minutes without a problem reading</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="sec-limits">
+      <h2><span class="num">3</span>Limits</h2>
+      <ul class="limits">
+        <li><b>A missing bus and an unreported bus look the same.</b> MARTA's live feed lists fewer
+            buses than its timetable says are running. On one Sunday afternoon it listed 138
+            buses while 227 scheduled trips were under way. A long gap on this map can mean a bus
+            is missing from the road or only from the feed.</li>
+        <li><b>There is no history yet.</b> The page knows only what it has seen since you opened
+            it. &ldquo;For at least 4 min&rdquo; means this page has watched the problem for four
+            minutes, not that it began four minutes ago.</li>
+        <li><b>Gaps are distances, turned into minutes.</b> The minutes shown assume buses move at
+            the speed the timetable expects. In heavy traffic the real wait is longer.</li>
+        <li><b>Infrequent routes are often not judged.</b> A verdict needs two buses out in the
+            same direction and at least two scheduled trips within 45 minutes. Hourly routes
+            rarely have both.</li>
+        <li><b>Scheduled times at a place are estimated.</b> They come from each trip's start and
+            end time and a timing curve for its path, which is within about 77 seconds of MARTA's
+            stop times nine times out of ten.</li>
+      </ul>
+
+      <p class="smallprint">
+        Headway is an independent project and is not affiliated with or endorsed by MARTA.
+        The code, the tests and the reasoning behind each number are public at
+        <a href="https://github.com/sramireddy2/marta-headway" rel="noopener">github.com/sramireddy2/marta-headway</a>.
+        Corrections are welcome there.
+      </p>
+    </section>
+  </article>
+</dialog>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
         integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH"
