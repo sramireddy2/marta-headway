@@ -150,7 +150,7 @@ export function compareToSchedule(gaps, scheduled) {
     const out = {
         scheduledHeadwaySeconds: null, expectedSpacingMetres: null, averageSpeedMps: null,
         observedHeadwaySeconds: null, headwayRatio: null, status: null, worstPairVehicles: null,
-        mixedPaths: false
+        worstGapMetres: null, mixedPaths: false
     };
     if (!scheduled) return out;
 
@@ -173,6 +173,7 @@ export function compareToSchedule(gaps, scheduled) {
     out.observedHeadwaySeconds = worstGap / scheduled.averageSpeedMps;
     if (!(scheduled.expectedSpacingMetres > 0)) return out;
 
+    out.worstGapMetres = worstGap;
     out.headwayRatio = worstGap / scheduled.expectedSpacingMetres;
     out.status = statusFromRatio(out.headwayRatio);
     const index = gaps.gapsMetres.indexOf(worstGap);

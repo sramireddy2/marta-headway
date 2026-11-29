@@ -224,11 +224,16 @@ function explain(route) {
     if (route.vehicleCount === 1) {
         return 'One bus on the road in this direction, so there is no gap to measure.' + timetabled;
     }
-    if (route.mixedPaths) {
-        return 'Buses in this direction follow more than one path at this hour. Headway cannot '
-            + 'compare those fairly yet, so it gives no verdict here.';
+    // A direction with branches or short-turns is measured pair by pair, on road two buses share.
+    const several = route.severalPaths;
+    if (several && !route.gapsMetres.length) {
+        return 'The buses out now are on different branches of this route, so there is no gap '
+            + 'between them to measure.' + timetabled;
     }
     if (!route.status) return 'No timetable to compare against at this hour.';
+
+    const gap = route.worstGapMetres != null ? route.worstGapMetres : route.minGapMetres;
+    const here = several ? ' on the stretch they share' : '';
 
     const closest = route.observedHeadwaySeconds != null ? minutes(route.observedHeadwaySeconds) : null;
     const longest = speed > 0 && route.maxGapMetres != null ? minutes(route.maxGapMetres / speed) : null;
@@ -236,17 +241,17 @@ function explain(route) {
     switch (route.status) {
         case 'SEVERE_BUNCHING':
         case 'BUNCHING':
-            return 'Two buses are only ' + distance(route.minGapMetres) + ' apart (about ' + closest
-                + ', scheduled ' + every + ').'
-                + (longest && route.gapsMetres.length > 1
+            return 'Two buses are only ' + distance(gap) + ' apart (about ' + closest
+                + ', scheduled ' + every + here + ').'
+                + (longest && !several && route.gapsMetres.length > 1
                     ? ' The longest wait between buses is about ' + longest + '.'
                     : ' A longer wait usually follows a pair like this.');
         case 'GAPPING':
         case 'SEVERE_GAPPING':
             return 'Buses are about ' + closest + ' apart at their closest, against a scheduled '
-                + minutes(scheduled) + '. Expect a longer wait than the timetable says.';
+                + minutes(scheduled) + here + '. Expect a longer wait than the timetable says.';
         default:
-            return 'Evenly spaced. Scheduled ' + every + '.';
+            return 'Evenly spaced. Scheduled ' + every + here + '.';
     }
 }
 

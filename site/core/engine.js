@@ -17,8 +17,9 @@
 
 import { project, projectNear } from './geometry.js';
 import { agencyClock } from './timetable.js';
-import { computeGaps, compareToSchedule } from './gaps.js';
+import { computeGaps, compareToSchedule, statusFromRatio, median } from './gaps.js';
 import { AlertTracker } from './episodes.js';
+import { SharedPaths, pointAt } from './shared.js';
 
 /** Beyond this the bus is not on the route it is signed for - usually deadheading to a garage. */
 export const MAX_CROSS_TRACK_METRES = 150.0;
@@ -53,6 +54,7 @@ export class HeadwayEngine {
         this.timetable = timetable;
         this.vehicles = new Map();      // vehicleId -> state
         this.alerts = new AlertTracker();
+        this.sharedPaths = new SharedPaths();
         this.sequence = 0;
         this.lastFeedTimestampMs = 0;
         this.snapshot = null;
@@ -150,7 +152,14 @@ export class HeadwayEngine {
 
             const key = state.pattern.group;
             let group = groups.get(key);
-            if (!group) groups.set(key, group = { pattern: state.pattern, sightings: [], headsigns: new Map() });
+            if (!group) {
+                groups.set(key, group = {
+                    pattern: state.pattern, sightings: [], headsigns: new Map(),
+                    members: new Map(), paths: new Set()
+                });
+            }
+            group.members.set(vehicleId, state);
+            group.paths.add(state.pattern.shape.id);
             for (const s of state.track) {
                 group.sightings.push({
                     vehicleId,
@@ -169,8 +178,16 @@ export class HeadwayEngine {
             let routeLength = 0;
             for (const s of group.sightings) routeLength = Math.max(routeLength, s.shapeLengthMetres);
 
-            const gaps = computeGaps(group.sightings, routeLength);
-            const comparison = compareToSchedule(gaps, this.timetable.scheduledFor(key, clock));
+            let gaps = computeGaps(group.sightings, routeLength);
+            const scheduled = this.timetable.scheduledFor(key, clock);
+            let comparison;
+            if (group.paths.size > 1 || (scheduled && scheduled.mixedPaths)) {
+                // More than one path: distances along different paths cannot be subtracted, and
+                // the timetable has no single frequency. Measure pair by pair instead.
+                ({ gaps, comparison } = this.measureSeveralPaths(key, clock, gaps, group.members));
+            } else {
+                comparison = { ...compareToSchedule(gaps, scheduled), severalPaths: false };
+            }
 
             routes.push({
                 observedAtMs: now,
@@ -186,6 +203,159 @@ export class HeadwayEngine {
         }
         routes.sort((a, b) => a.headwayGroup < b.headwayGroup ? -1 : a.headwayGroup > b.headwayGroup ? 1 : 0);
         return routes;
+    }
+
+    /**
+     * Gaps and verdict for a direction whose buses do not all follow one path.
+     *
+     * The one-path calculation sorts buses by distance and differences neighbours. That falls
+     * apart here twice over: a distance along a branch and a distance along the main path are
+     * not on the same ruler, and "how often is this route meant to run" has a different answer
+     * on the trunk than on a branch. So this works pair by pair:
+     *
+     *   1. For each bus, find the nearest bus ahead of it on road the two share (see lead).
+     *      That is the bus a rider further along that road saw, or will see, just before it.
+     *   2. Ask the timetable how often a bus is meant to pass a place both of them pass.
+     *   3. Judge the pair against that. The route's verdict is its worst pair, as on any route.
+     *
+     * Two buses on different branches, neither on the other's path, are in no pair. That is not
+     * a hole in the data: no rider anywhere waits for one after the other.
+     *
+     * @param {object} base computeGaps over the same buses; only its layover verdicts are used,
+     *        because those are worked out per bus against that bus's own path
+     * @param {Map<string, object>} members vehicleId -> engine state
+     */
+    measureSeveralPaths(key, clock, base, members) {
+        const buses = base.orderedVehicles.map(vehicleId => {
+            const state = members.get(vehicleId);
+            const shape = state.pattern.shape;
+            const distance = state.track[state.track.length - 1].distanceMetres;
+            return { vehicleId, shape, distance, latitude: state.bus.latitude, longitude: state.bus.longitude };
+        });
+        buses.sort((a, b) => a.vehicleId < b.vehicleId ? -1 : a.vehicleId > b.vehicleId ? 1 : 0);
+
+        const pairs = [];
+        for (const follower of buses) {
+            let best = null;
+            for (const leader of buses) {
+                if (leader === follower) continue;
+                const lead = this.lead(follower, leader);
+                if (lead && (best === null || lead.gapMetres < best.gapMetres)) {
+                    best = { follower, leader, ...lead };
+                }
+            }
+            if (best) pairs.push(best);
+        }
+
+        let worst = null;
+        for (const pair of pairs) {
+            // The place to ask the timetable about is one both buses pass. The leader's position
+            // is, unless the leader has turned off the follower's path - then the follower's is.
+            const at = pair.leaderOnFollowersPath ? pair.leader : pair.follower;
+            const scheduled = this.scheduledWhere(key, clock, at);
+            if (!scheduled || !(scheduled.expectedSpacingMetres > 0)) continue;
+            const ratio = pair.gapMetres / scheduled.expectedSpacingMetres;
+            if (!worst || ratio < worst.ratio) worst = { pair, scheduled, ratio };
+        }
+
+        const gapsMetres = pairs.map(p => p.gapMetres).sort((a, b) => a - b);
+        const gaps = {
+            vehicleCount: buses.length,
+            gapsMetres,
+            minGapMetres: gapsMetres.length ? gapsMetres[0] : null,
+            medianGapMetres: median(gapsMetres),
+            maxGapMetres: gapsMetres.length ? gapsMetres[gapsMetres.length - 1] : null,
+            meanGapMetres: gapsMetres.length ? gapsMetres.reduce((a, b) => a + b, 0) / gapsMetres.length : null,
+            orderedVehicles: buses.map(b => b.vehicleId),
+            // Deliberately empty: with several paths there is no one ruler to place every bus on.
+            orderedDistancesMetres: [],
+            layoverVehicles: base.layoverVehicles
+        };
+
+        const comparison = {
+            scheduledHeadwaySeconds: null, expectedSpacingMetres: null, averageSpeedMps: null,
+            observedHeadwaySeconds: null, headwayRatio: null, status: null, worstPairVehicles: null,
+            worstGapMetres: null, mixedPaths: false, severalPaths: true
+        };
+        if (worst) {
+            comparison.scheduledHeadwaySeconds = worst.scheduled.headwaySeconds;
+            comparison.expectedSpacingMetres = worst.scheduled.expectedSpacingMetres;
+            comparison.averageSpeedMps = worst.scheduled.averageSpeedMps;
+            comparison.worstGapMetres = worst.pair.gapMetres;
+            comparison.observedHeadwaySeconds = worst.pair.gapMetres / worst.scheduled.averageSpeedMps;
+            comparison.headwayRatio = worst.ratio;
+            comparison.status = statusFromRatio(worst.ratio);
+            comparison.worstPairVehicles = [worst.pair.follower.vehicleId, worst.pair.leader.vehicleId];
+        } else if (buses.length) {
+            // Nothing to judge, but a rider still wants to know how often the bus they can see
+            // is meant to come.
+            const scheduled = this.scheduledWhere(key, clock, buses[0]);
+            if (scheduled) {
+                comparison.scheduledHeadwaySeconds = scheduled.headwaySeconds;
+                comparison.expectedSpacingMetres = scheduled.expectedSpacingMetres;
+                comparison.averageSpeedMps = scheduled.averageSpeedMps;
+            }
+        }
+        return { gaps, comparison };
+    }
+
+    /**
+     * Is `leader` ahead of `follower` on road they share, and by how much?
+     *
+     * There are two rulers to measure with, and either is enough:
+     *
+     *   the follower's path, if the leader is on it. A bus still on its branch, behind one that
+     *     is already on the trunk the branch joins.
+     *   the leader's path, if the follower is on it. A bus on the trunk, behind one that has
+     *     since turned off onto its own branch: riders further along the trunk watched that one
+     *     go by and are waiting for this one.
+     *
+     * Where both apply - two buses on the same stretch - they measure the same road and differ
+     * only by GPS noise and by how the two paths were drawn, so the answer is their average.
+     * Averaging also guarantees the two buses never disagree about who is in front: asked the
+     * other way round this returns exactly the negative, so a pair is counted once, not twice
+     * and not zero times. Buses exactly level are ordered by vehicle id.
+     *
+     * @returns {{gapMetres: number, leaderOnFollowersPath: boolean}|null}
+     */
+    lead(follower, leader) {
+        const onFollowers = this.ahead(follower, leader);
+        let onLeaders = null;
+        if (follower.shape === leader.shape) {
+            onLeaders = onFollowers;
+        } else {
+            const reverse = this.ahead(leader, follower);
+            if (reverse !== null) onLeaders = -reverse;
+        }
+        if (onFollowers === null && onLeaders === null) return null;
+
+        const gap = onFollowers === null ? onLeaders
+            : onLeaders === null ? onFollowers
+            : (onFollowers + onLeaders) / 2;
+        if (gap < 0 || (gap === 0 && !(leader.vehicleId > follower.vehicleId))) return null;
+        return { gapMetres: gap, leaderOnFollowersPath: onFollowers !== null };
+    }
+
+    /**
+     * The timetable at the place where a bus is.
+     *
+     * Each path is asked where that place lies along it by carrying the bus's position over, the
+     * same way two buses are compared. Simply taking each path's nearest point is not good
+     * enough: MARTA's route 140 has a path that runs down one street twice, and the nearest
+     * point can be the other pass, minutes of running time away, which turned a bus every 40
+     * minutes into "a bus every 4 minutes".
+     */
+    scheduledWhere(key, clock, bus) {
+        const [latitude, longitude] = pointAt(bus.shape, bus.distance);
+        return this.timetable.scheduledAt(key, clock, latitude, longitude,
+            shape => this.sharedPaths.carry(bus.shape, shape, bus.distance, latitude, longitude));
+    }
+
+    /** Where `other` is on `bus`'s path, minus where `bus` is. Null off the shared stretches. */
+    ahead(bus, other) {
+        const position = this.sharedPaths.carry(other.shape, bus.shape, other.distance,
+            other.latitude, other.longitude);
+        return position === null ? null : position - bus.distance;
     }
 }
 

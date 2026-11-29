@@ -18,7 +18,7 @@ If a bus is scheduled every 10 minutes, you shouldn't wait 25 just to watch thre
 <br/>
 
 ![Live map](https://img.shields.io/badge/live_map-once_a_second-0ea5e9?style=flat-square)
-![Tests](https://img.shields.io/badge/tests-207_Java_+_54_JS-22c55e?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-213_Java_+_73_JS-22c55e?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-a855f7?style=flat-square)
 ![No API key](https://img.shields.io/badge/MARTA_feed-no_API_key-f59e0b?style=flat-square)
 
@@ -41,7 +41,7 @@ Each piece is there because a real constraint showed up, not because a tutorial 
 | **Stream** | ![Spark](https://img.shields.io/badge/Spark_4.1-E25A1C?style=flat-square&logo=apachespark&logoColor=white) | Snap GPS onto the route, measure gaps, classify bunching vs gapping. |
 | **API** | ![Spring](https://img.shields.io/badge/Spring_Boot_3.5-6DB33F?style=flat-square&logo=springboot&logoColor=white) REST + WebSocket | Turns a history of measurements into "what is true right now." |
 | **Map** | ![Leaflet](https://img.shields.io/badge/Leaflet_1.9-199900?style=flat-square&logo=leaflet&logoColor=white) vanilla JS | Three static files. No framework, no bundler. |
-| **Run / proof** | ![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white) ![JUnit](https://img.shields.io/badge/JUnit_5-25A162?style=flat-square&logo=junit5&logoColor=white) JMH | Kafka + Spark in Compose. 207 Java tests, 54 JavaScript, plus concurrency benchmarks. |
+| **Run / proof** | ![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white) ![JUnit](https://img.shields.io/badge/JUnit_5-25A162?style=flat-square&logo=junit5&logoColor=white) JMH | Kafka + Spark in Compose. 213 Java tests, 54 JavaScript, plus concurrency benchmarks. |
 
 ```
 MARTA live feed  →  Kafka (by route)  →  Spark (gaps)  →  Spring Boot  →  Leaflet map
@@ -92,7 +92,7 @@ Parked buses at a terminal are excluded (stationary **and** near a route end). R
 **Java 21** (not 25) and **Docker Desktop**. The Maven wrapper downloads itself.
 
 ```bash
-.\mvnw.cmd clean package          # also runs 207 tests
+.\mvnw.cmd clean package          # also runs 213 tests
 docker compose up -d              # wait until `docker compose ps` says healthy
 ```
 
@@ -139,7 +139,7 @@ It adds things a rider wants and a dispatcher does not: pick your route and see 
 ```bash
 .\mvnw.cmd -q -pl headway-gtfs compile exec:java "-Dexec.skip=false" "-Dexec.mainClass=dev.headway.gtfs.SiteDataExporter"
 npm run dev                       # http://localhost:8788/
-npm test                          # 54 tests of the browser-side maths and the relay
+npm test                          # 73 tests of the browser-side maths and the relay
 ```
 
 **Put it online:**
@@ -152,7 +152,8 @@ npm test                          # 54 tests of the browser-side maths and the r
 
 - It only knows what it has seen since you opened the page. An alert that says "for at least 4 min" means *this tab* has watched it for 4 minutes. There is no history yet.
 - The free relay allows 100,000 requests a day — roughly 550 hours of people looking at the map.
-- On the 11 routes where one direction follows more than one path (branches and short-turns: 2, 3, 20, 23, 26, 71, 89, 121, 140, 180, 193), it says "cannot say" instead of guessing. See below for why.
+- On routes with branches or short-turns (2, 3, 20, 23, 26, 71, 89, 121, 140, 180, 193 and a few more) two buses are only compared where their paths share a road, against how often a bus is meant to pass *that place*. Buses on two different branches are not compared at all. When a scheduled trip reaches a place is worked out from a timing curve per path, which is within 77 seconds of MARTA's stop times nine times out of ten, not exact.
+- MARTA's live feed lists fewer buses than its timetable says are running: on one Sunday afternoon, 138 buses against 227 scheduled trips under way. A bus that is not in the feed looks exactly like a bus that is not on the road, so a "long gap" can be either.
 
 Not affiliated with or endorsed by MARTA.
 
@@ -186,7 +187,9 @@ Spark and Spring Boot live in separate modules because their dependency trees fi
 - Spark crashed because checkpoints lived on a OneDrive bind mount. Non-atomic renames. Move them off the synced folder.
 - Spring Boot in the parent POM downgraded Netty for Spark. A shared BOM is a constraint on every module, not a suggestion.
 - I published "93% of pings are duplicates." Measured: **51%**. Corrected everywhere it appeared.
-- Route 89 inbound looked like "a bus every 4 minutes". It is two branches, each every 30, leaving different terminals at 07:30 and 07:34. Departure times at different first stops are not a headway. The hosted site now refuses to judge those routes; the Spark job still does, and is wrong there.
+- Route 89 inbound looked like "a bus every 4 minutes". It is two branches, each every 30, leaving different terminals at 07:30 and 07:34. Departure times at different first stops are not a headway. The hosted site first refused to judge those routes, and now asks a question that has an answer: how often is a bus meant to pass *this place*? On the trunk the two branches share, every 15 minutes; on each branch, every 30. The Spark job still uses first-stop departures, and is wrong there.
+- Then route 140 read "a bus every 4 minutes". One of its paths drives down the same street twice, and "the nearest point on the path" was the other pass, minutes of running time away. A place on a path is not a point; it is a point and which time round.
+- Assuming a bus covers its trip at constant speed misplaces it by four and a half minutes at the 90th percentile of MARTA's own stop times. One 21-number curve per path brings that to 77 seconds.
 - The live feed's `route_id` changed from the short name (`"15"`) to the static id (`"29168"`) without notice. Joining through `trip_id` survived it. Joining on route would have matched zero rows again.
 - CARTO's dark map tiles started returning an image that says "API KEY REQUIRED". The hosted site uses OpenStreetMap's tiles, darkened with a CSS filter. The local dashboard still points at CARTO.
 - Opened in a background tab, the map fit Atlanta into a 0×0 box and chose zoom level 0: the whole planet, every bus under one dot.

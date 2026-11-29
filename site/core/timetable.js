@@ -13,8 +13,13 @@
 
 const SUPPORTED_VERSION = 1;
 
+import { project } from './geometry.js';
+
 /** Trips starting within this much of the query time count towards the local headway. */
 const WINDOW_SECONDS = 45 * 60;
+
+/** A path serves a place if it passes this close to it. The same figure as shared.js uses. */
+const SERVES_METRES = 40;
 
 const DAY_SECONDS = 86400;
 
@@ -66,6 +71,15 @@ export class Timetable {
         this.validTo = json.validTo || null;
         this.shapes = shapes;
 
+        // Per path: the fraction of the running time elapsed at equal steps of distance. Older
+        // data files do not have it, and a path without a curve is taken at constant speed.
+        this.curves = new Map();
+        if (json.timing && json.timing.curves) {
+            for (const [shapeId, raw] of Object.entries(json.timing.curves)) {
+                this.curves.set(shapeId, Float64Array.from(raw, value => value / json.timing.scale));
+            }
+        }
+
         this.routes = json.routes.map(r => ({ staticId: r.i, shortName: r.s, longName: r.l, color: r.c }));
         this.routeByAnyId = new Map();
         for (const route of this.routes) {
@@ -116,7 +130,9 @@ export class Timetable {
             list.push({
                 serviceId: pattern.serviceId,
                 shapeId: pattern.shape.id,
+                shape: pattern.shape,
                 start: trips.s[i],
+                duration,
                 shapeLength: pattern.shape.length,
                 speed: pattern.shape.length / duration
             });
@@ -184,14 +200,14 @@ export class Timetable {
      * Sunday's trips near 00:40 finds nothing, and every late-night route would read "cannot
      * say" precisely when a missed bus costs a rider the most.
      *
-     * KNOWN LIMIT, reported rather than hidden. Departure times are taken at each trip's first
+     * ONLY FOR DIRECTIONS WITH ONE PATH. Departure times are taken at each trip's first
      * stop. When a direction is served by more than one path - branches, or short-turns starting
      * part-way along - those first stops are different places, and the gaps between their
      * departure times are not gaps anyone experiences. Real MARTA data, route 89 inbound: two
      * branches each every 30 minutes leave their own terminals at 07:30 and 07:34, 08:00 and
      * 08:02. Read naively that is "a bus every 4 minutes", and correctly spaced buses would then be
      * reported as a severe gap. So when the nearby trips use more than one path the result is
-     * flagged mixedPaths, and callers must not judge the route against it.
+     * flagged mixedPaths, and callers must ask scheduledAt about a particular place instead.
      *
      * @param {string} group routeShortName:directionId
      * @param {{dateKey: string, previousDateKey: string, secondsOfDay: number}} clock agency-local
@@ -217,39 +233,143 @@ export class Timetable {
                 if (Math.abs(offset) <= WINDOW_SECONDS) nearby.push({ offset, trip });
             }
         }
-        if (nearby.length < 2) return null;     // two departures are needed to observe one gap
-        nearby.sort((a, b) => a.offset - b.offset);
-
-        // Median, not mean: one mid-morning break between peaks would otherwise drag the
-        // "typical" headway well above what riders actually experience.
-        const gaps = [];
-        for (let i = 1; i < nearby.length; i++) {
-            const gap = nearby[i].offset - nearby[i - 1].offset;
-            if (gap > 0) gaps.push(gap);
-        }
-        if (!gaps.length) return null;
-        gaps.sort((a, b) => a - b);
-        const headwaySeconds = gaps[Math.floor(gaps.length / 2)];
-
-        const speeds = [];
-        for (const { trip } of nearby) {
-            if (trip.shapeLength > 0) speeds.push(trip.speed);
-        }
-        if (!speeds.length) return null;
-        speeds.sort((a, b) => a - b);
-        const averageSpeedMps = speeds[Math.floor(speeds.length / 2)];
-
-        const paths = new Set();
-        for (const { trip } of nearby) paths.add(trip.shapeId);
-
-        return {
-            headwaySeconds,
-            averageSpeedMps,
-            tripsConsidered: nearby.length,
-            expectedSpacingMetres: headwaySeconds * averageSpeedMps,
-            mixedPaths: paths.size > 1
-        };
+        return summarise(nearby);
     }
+
+    /**
+     * What the timetable says for one route and direction at one moment AT ONE PLACE.
+     *
+     * This is the question that has an answer when a direction has several paths. "How often is
+     * route 89 meant to run?" has none: every 30 minutes on each branch, more often on the trunk
+     * they share. "How often is a bus meant to pass this corner?" always has one.
+     *
+     * So: take every trip whose path passes the place, work out when it is scheduled to get
+     * there, and look at the gaps between those times. Short-turns that start beyond the place
+     * and branches that never reach it drop out by themselves.
+     *
+     * When a trip reaches the place comes from its start and end times and its path's timing
+     * curve (see TimingCurves in the exporter) - not from the stop times themselves, which are
+     * far too large to send to a browser. Against MARTA's stop times that is within 20 seconds at
+     * the median and 77 seconds at the 90th percentile.
+     *
+     * One more difference from scheduledFor. Two paths timed separately rarely mesh evenly where
+     * they meet: on a Sunday afternoon MARTA's route 2 has its two paths passing one stop
+     * alternately 6 and 15 minutes apart. The middle gap of that list is 6, and against "every 6
+     * minutes" the scheduled 15-minute wait would be reported as a severe gap. So here each gap
+     * is first averaged with its neighbour - 10.5, 10.5, 10.5 - which is also what anyone would
+     * call that service: a bus about every 10 minutes.
+     *
+     * @param {string} group routeShortName:directionId
+     * @param {{dateKey: string, previousDateKey: string, secondsOfDay: number}} clock agency-local
+     * @param {number} latitude a point on the road, not a raw GPS fix
+     * @param {number} longitude
+     * @param {(shape: object) => (number|null)} [locate] how far along a given path the place
+     *        is, or null if that path does not pass it. Without one, the nearest point of each
+     *        path is used - which is the wrong answer on a path that passes the place twice,
+     *        so a caller that knows better (the engine does) should say.
+     * @returns {object|null} the same fields as scheduledFor
+     */
+    scheduledAt(group, clock, latitude, longitude, locate = null) {
+        const trips = this.byGroup.get(group);
+        if (!trips || !trips.length) return null;
+
+        const today = this.activeOn(clock.dateKey);
+        const yesterday = this.activeOn(clock.previousDateKey);
+        const filter = !this.permissive;
+
+        // Per path: the share of a trip's running time used up on reaching this place, or null
+        // when the path does not come here.
+        const reach = new Map();
+        const nearby = [];
+        for (const trip of trips) {
+            const runsToday = !filter || today.has(trip.serviceId);
+            const ranYesterday = filter && yesterday.has(trip.serviceId);
+            if (!runsToday && !ranYesterday) continue;
+
+            let share = reach.get(trip.shapeId);
+            if (share === undefined) {
+                let distance = null;
+                if (locate) {
+                    distance = locate(trip.shape);
+                } else {
+                    const p = project(trip.shape, latitude, longitude);
+                    if (p.crossTrackMetres <= SERVES_METRES) distance = p.distanceAlongRouteMetres;
+                }
+                share = distance === null ? null : this.timeShareAt(trip.shape, distance);
+                reach.set(trip.shapeId, share);
+            }
+            if (share === null) continue;
+
+            const passes = trip.start + share * trip.duration;
+            if (runsToday) {
+                const offset = passes - clock.secondsOfDay;
+                if (Math.abs(offset) <= WINDOW_SECONDS) nearby.push({ offset, trip });
+            }
+            if (ranYesterday) {
+                const offset = passes - DAY_SECONDS - clock.secondsOfDay;
+                if (Math.abs(offset) <= WINDOW_SECONDS) nearby.push({ offset, trip });
+            }
+        }
+        return summarise(nearby, true);
+    }
+
+    /** The fraction of a trip's running time that has passed when it is this far along its path. */
+    timeShareAt(shape, distanceMetres) {
+        const fraction = shape.length > 0 ? Math.max(0, Math.min(1, distanceMetres / shape.length)) : 0;
+        const curve = this.curves.get(shape.id);
+        if (!curve) return fraction;        // constant speed
+
+        const position = fraction * (curve.length - 1);
+        const index = Math.min(curve.length - 2, Math.floor(position));
+        return curve[index] + (position - index) * (curve[index + 1] - curve[index]);
+    }
+}
+
+/**
+ * Turns the trips passing near "now" into a typical gap and a typical speed.
+ *
+ * @param {Array<{offset: number, trip: object}>} nearby
+ * @param {boolean} [evenOut] average each gap with the one after it before taking the middle
+ *        value, so a timetable that alternates short and long gaps reads as its real frequency
+ */
+function summarise(nearby, evenOut = false) {
+    if (nearby.length < 2) return null;     // two departures are needed to observe one gap
+    nearby.sort((a, b) => a.offset - b.offset);
+
+    // Median, not mean: one mid-morning break between peaks would otherwise drag the
+    // "typical" headway well above what riders actually experience.
+    let gaps = [];
+    for (let i = 1; i < nearby.length; i++) {
+        const gap = nearby[i].offset - nearby[i - 1].offset;
+        if (gap > 0) gaps.push(gap);
+    }
+    if (!gaps.length) return null;
+    if (evenOut && gaps.length > 1) {
+        const paired = [];
+        for (let i = 1; i < gaps.length; i++) paired.push((gaps[i - 1] + gaps[i]) / 2);
+        gaps = paired;
+    }
+    gaps.sort((a, b) => a - b);
+    const headwaySeconds = gaps[Math.floor(gaps.length / 2)];
+
+    const speeds = [];
+    for (const { trip } of nearby) {
+        if (trip.shapeLength > 0) speeds.push(trip.speed);
+    }
+    if (!speeds.length) return null;
+    speeds.sort((a, b) => a - b);
+    const averageSpeedMps = speeds[Math.floor(speeds.length / 2)];
+
+    const paths = new Set();
+    for (const { trip } of nearby) paths.add(trip.shapeId);
+
+    return {
+        headwaySeconds,
+        averageSpeedMps,
+        tripsConsidered: nearby.length,
+        expectedSpacingMetres: headwaySeconds * averageSpeedMps,
+        mixedPaths: paths.size > 1
+    };
 }
 
 /** 0 for Monday through 6 for Sunday, from a "YYYYMMDD" key. */

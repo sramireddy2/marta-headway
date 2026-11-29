@@ -8,6 +8,17 @@
 <meta name="theme-color" content="#171b21">
 
 <!--
+  The feed relay only answers the secure address of this site. Someone who arrives on plain http
+  would see a map with no buses on it, so send them to https before anything else loads. A copy
+  running on your own machine is left alone.
+-->
+<script>
+  if (location.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+    location.replace('https://' + location.host + location.pathname + location.search + location.hash);
+  }
+</script>
+
+<!--
   Leaflet from a CDN, pinned to an exact version and guarded by a Subresource Integrity hash, so a
   compromised CDN produces a page that does not load rather than a page that runs someone else's
   code. The hashes were computed from the downloaded files.

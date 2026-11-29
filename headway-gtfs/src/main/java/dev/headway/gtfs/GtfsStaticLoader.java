@@ -420,7 +420,7 @@ public final class GtfsStaticLoader {
         return earthRadiusMetres * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     }
 
-    private static CSVParser open(ZipFile zip, String entryName) throws IOException {
+    static CSVParser open(ZipFile zip, String entryName) throws IOException {
         ZipEntry entry = zip.getEntry(entryName);
         if (entry == null) {
             throw new IOException("'" + entryName + "' is missing from the GTFS archive");

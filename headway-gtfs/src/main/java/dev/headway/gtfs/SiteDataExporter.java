@@ -61,6 +61,9 @@ public final class SiteDataExporter {
     /** Distances along a route are written as integer decimetres. */
     private static final double DISTANCE_SCALE = 10.0;
 
+    /** Timing-curve fractions are written as integer thousandths. */
+    private static final int TIMING_SCALE = 1000;
+
     private static final int ROUTE_TYPE_BUS = 3;
     private static final DateTimeFormatter BASIC_DATE = DateTimeFormatter.BASIC_ISO_DATE;
 
@@ -73,7 +76,17 @@ public final class SiteDataExporter {
         try (GtfsStaticRepository repository = GtfsStaticRepository.marta(cacheDir)) {
             GtfsSnapshot snapshot = repository.snapshot();
             System.out.println("Loaded " + snapshot);
-            Result result = export(snapshot, outDir, Instant.now());
+            // Bus trips only, so the second pass over stop_times keeps nothing it will not use.
+            Map<String, GtfsTrip> busTrips = new HashMap<>();
+            for (GtfsTrip trip : snapshot.tripsById().values()) {
+                GtfsRoute route = snapshot.routeByStaticId(trip.routeId()).orElse(null);
+                if (route != null && route.routeType() == ROUTE_TYPE_BUS) {
+                    busTrips.put(trip.tripId(), trip);
+                }
+            }
+            Map<String, double[]> timing =
+                    TimingCurves.read(GtfsFeedDownloader.marta(cacheDir).zipPath(), busTrips);
+            Result result = export(snapshot, outDir, Instant.now(), timing);
             System.out.println(result);
         }
     }
@@ -96,6 +109,15 @@ public final class SiteDataExporter {
             String headsign) {}
 
     static Result export(GtfsSnapshot snapshot, Path outDir, Instant generatedAt) throws IOException {
+        return export(snapshot, outDir, generatedAt, Map.of());
+    }
+
+    /**
+     * @param timing per-path timing curves from {@link TimingCurves}; paths without one are left
+     *               out of the file and the site falls back to assuming constant speed for them
+     */
+    static Result export(GtfsSnapshot snapshot, Path outDir, Instant generatedAt,
+            Map<String, double[]> timing) throws IOException {
         Files.createDirectories(outDir);
 
         // ---- bus routes, in a stable human order: 1, 2, 3 ... 10, not 1, 10, 100 ...
@@ -261,6 +283,30 @@ public final class SiteDataExporter {
         json.append(",\"e\":");
         ints(json, ends);
         json.append('}');
+
+        // Per path: thousandths of the running time elapsed at each equal step of distance.
+        json.append(",\"timing\":{\"steps\":").append(TimingCurves.STEPS)
+                .append(",\"scale\":").append(TIMING_SCALE).append(",\"curves\":{");
+        boolean firstCurve = true;
+        for (String shapeId : usedShapes) {
+            double[] curve = timing.get(shapeId);
+            if (curve == null) {
+                continue;
+            }
+            if (!firstCurve) {
+                json.append(',');
+            }
+            firstCurve = false;
+            string(json, shapeId).append(":[");
+            for (int i = 0; i < curve.length; i++) {
+                if (i > 0) {
+                    json.append(',');
+                }
+                json.append(Math.round(curve[i] * TIMING_SCALE));
+            }
+            json.append(']');
+        }
+        json.append("}}");
 
         json.append(",\"calendar\":{\"permissive\":").append(calendar.isPermissive());
         json.append(",\"weekly\":[");
