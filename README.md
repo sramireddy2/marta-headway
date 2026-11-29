@@ -18,7 +18,7 @@ If a bus is scheduled every 10 minutes, you shouldn't wait 25 just to watch thre
 <br/>
 
 ![Live map](https://img.shields.io/badge/live_map-once_a_second-0ea5e9?style=flat-square)
-![Tests](https://img.shields.io/badge/tests-213_Java_+_73_JS-22c55e?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-213_Java_+_96_JS-22c55e?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-a855f7?style=flat-square)
 ![No API key](https://img.shields.io/badge/MARTA_feed-no_API_key-f59e0b?style=flat-square)
 
@@ -41,7 +41,7 @@ Each piece is there because a real constraint showed up, not because a tutorial 
 | **Stream** | ![Spark](https://img.shields.io/badge/Spark_4.1-E25A1C?style=flat-square&logo=apachespark&logoColor=white) | Snap GPS onto the route, measure gaps, classify bunching vs gapping. |
 | **API** | ![Spring](https://img.shields.io/badge/Spring_Boot_3.5-6DB33F?style=flat-square&logo=springboot&logoColor=white) REST + WebSocket | Turns a history of measurements into "what is true right now." |
 | **Map** | ![Leaflet](https://img.shields.io/badge/Leaflet_1.9-199900?style=flat-square&logo=leaflet&logoColor=white) vanilla JS | Three static files. No framework, no bundler. |
-| **Run / proof** | ![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white) ![JUnit](https://img.shields.io/badge/JUnit_5-25A162?style=flat-square&logo=junit5&logoColor=white) JMH | Kafka + Spark in Compose. 213 Java tests, 54 JavaScript, plus concurrency benchmarks. |
+| **Run / proof** | ![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white) ![JUnit](https://img.shields.io/badge/JUnit_5-25A162?style=flat-square&logo=junit5&logoColor=white) JMH | Kafka + Spark in Compose. 213 Java tests, 96 JavaScript, plus concurrency benchmarks. |
 
 ```
 MARTA live feed  →  Kafka (by route)  →  Spark (gaps)  →  Spring Boot  →  Leaflet map
@@ -139,7 +139,7 @@ It adds things a rider wants and a dispatcher does not: pick your route and see 
 ```bash
 .\mvnw.cmd -q -pl headway-gtfs compile exec:java "-Dexec.skip=false" "-Dexec.mainClass=dev.headway.gtfs.SiteDataExporter"
 npm run dev                       # http://localhost:8788/
-npm test                          # 73 tests of the browser-side maths and the relay
+npm test                          # 96 tests of the browser-side maths, the relay and the record
 ```
 
 **Put it online:**
@@ -150,10 +150,20 @@ npm test                          # 73 tests of the browser-side maths and the r
 
 **What it cannot do**, said plainly:
 
-- It only knows what it has seen since you opened the page. An alert that says "for at least 4 min" means *this tab* has watched it for 4 minutes. There is no history yet.
+- The live page only knows what it has seen since you opened it. An alert that says "for at least 4 min" means *this tab* has watched it for 4 minutes. Past days come from the record, below, which starts when recording was switched on.
 - The free relay allows 100,000 requests a day — roughly 550 hours of people looking at the map.
 - On routes with branches or short-turns (2, 3, 20, 23, 26, 71, 89, 121, 140, 180, 193 and a few more) two buses are only compared where their paths share a road, against how often a bus is meant to pass *that place*. Buses on two different branches are not compared at all. When a scheduled trip reaches a place is worked out from a timing curve per path, which is within 77 seconds of MARTA's stop times nine times out of ten, not exact.
 - MARTA's live feed lists fewer buses than its timetable says are running: on one Sunday afternoon, 138 buses against 227 scheduled trips under way. A bus that is not in the feed looks exactly like a bus that is not on the road, so a "long gap" can be either.
+
+**The record.** A page with no server cannot remember last Tuesday, so the relay keeps a raw copy of MARTA's feed every two minutes, and a workflow replays those copies through the same engine a few times a day and counts what it finds: for each route and direction, how many two-minute readings were bunched, even or gapped, and how many scheduled trips had a bus reporting at all. The raw copies are deleted after three weeks; the daily counts are kept on the `history` branch and published with the site.
+
+```
+relay, every 2 min  →  raw copies (21 days)  →  history.yml: replay, count  →  history branch  →  /data/history.json
+```
+
+To switch it on for your own copy: `npx wrangler kv namespace create HISTORY`, put the id it prints into [`worker/wrangler.toml`](worker/wrangler.toml), and deploy the relay again. Everything else runs by itself.
+
+**The data is open.** The record, each day in full, the raw copies and the timetable are plain files anyone can fetch, with no key: see [`docs/API.md`](docs/API.md). To help, or to tell us a number is wrong, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 Not affiliated with or endorsed by MARTA.
 

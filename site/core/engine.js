@@ -49,9 +49,16 @@ const MAX_SPEED_MPS = 30;
 const MIN_HINT_WINDOW_METRES = 400;
 
 export class HeadwayEngine {
-    /** @param {import('./timetable.js').Timetable} timetable */
-    constructor(timetable) {
+    /**
+     * @param {import('./timetable.js').Timetable} timetable
+     * @param {{trackWindowMs?: number}} [options] trackWindowMs: how much of each bus's recent
+     *        track is kept. The live page reads the feed every 20 seconds and keeps a minute. A
+     *        replay of archived copies taken two minutes apart needs longer, or every bus would
+     *        have a single sighting and look parked.
+     */
+    constructor(timetable, options = {}) {
         this.timetable = timetable;
+        this.trackWindowMs = options.trackWindowMs || TRACK_WINDOW_MS;
         this.vehicles = new Map();      // vehicleId -> state
         this.alerts = new AlertTracker();
         this.sharedPaths = new SharedPaths();
@@ -137,7 +144,7 @@ export class HeadwayEngine {
         }
 
         const sighting = { distanceMetres: projection.distanceAlongRouteMetres, timestampMs: bus.timestampMs };
-        const cutoff = bus.timestampMs - TRACK_WINDOW_MS;
+        const cutoff = bus.timestampMs - this.trackWindowMs;
         state.track = sameTrip ? existing.track.filter(s => s.timestampMs >= cutoff) : [];
         state.track.push(sighting);
         return state;

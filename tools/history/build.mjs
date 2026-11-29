@@ -1,0 +1,150 @@
+/*
+ * Brings the daily record up to date.
+ *
+ *   node tools/history/build.mjs --out history-data [--data site/data] [--relay URL]
+ *                                [--from-dir DIR] [--max-hours N]
+ *
+ * Asks the relay for each hour of archived copies since the last run, replays them (record.mjs)
+ * and adds the result to one small file per day:
+ *
+ *   history-data/days/2026-11-29.json    the record for that day
+ *   history-data/state.json              how far the record has got
+ *
+ * Run by .github/workflows/history.yml a few times a day. It is safe to run at any time and any
+ * number of times: an hour already in the record is never counted again, and an hour the relay
+ * could not be reached for is left for the next run.
+ *
+ * --from-dir reads <DIR>/<hour>.bin instead of asking the relay, and --now pretends it is some
+ * other moment (an ISO time). Both are for trying it out locally and for the tests.
+ */
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { decodeShapes, Timetable, agencyClock } from '../../site/core/timetable.js';
+import { decodeBundle } from '../../worker/bundle.js';
+import { Recorder, serialiseDay } from './record.mjs';
+
+/** The relay keeps copies for three weeks; there is nothing older to ask for. */
+const KEPT_DAYS = 21;
+
+/** An hour is asked for once it has been over this long, so its last copy has been written. */
+const SETTLE_MS = 70 * 60_000;
+
+const HOUR_MS = 3_600_000;
+
+/**
+ * With no record yet, look this far back. Every hour asked for costs the relay one of its 1,000
+ * daily listings of the archive, so the first run does not go looking through three empty weeks.
+ */
+const FIRST_RUN_HOURS = 72;
+
+function options(argv) {
+    const out = { data: 'site/data', maxHours: KEPT_DAYS * 24 + 24 };
+    for (let i = 0; i < argv.length; i += 2) {
+        const name = argv[i].replace(/^--/, '').replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+        out[name] = argv[i + 1];
+    }
+    if (!out.out) throw new Error('say where the record lives with --out');
+    out.maxHours = Number(out.maxHours);
+    return out;
+}
+
+const hourKey = epochMs => new Date(epochMs).toISOString().slice(0, 13);
+
+/** The relay's address, taken from the site's own configuration unless one is given. */
+async function relayBase(given) {
+    if (given) return given.replace(/\/+$/, '');
+    const { FEED_URL } = await import('../../site/config.js');
+    if (!FEED_URL) throw new Error('site/config.js has no FEED_URL, so there is no relay to ask');
+    return new URL(FEED_URL).origin;
+}
+
+/** @returns {Promise<Uint8Array|null|undefined>} the hour, null if nothing was recorded, undefined if unreachable */
+async function fetchHour(base, hour) {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+            const response = await fetch(base + '/archive/' + hour, { signal: AbortSignal.timeout(30_000) });
+            if (response.status === 404) return null;
+            if (response.ok) return new Uint8Array(await response.arrayBuffer());
+            console.warn(hour + ': the relay answered HTTP ' + response.status + ' (attempt ' + attempt + ')');
+        } catch (error) {
+            console.warn(hour + ': ' + error.message + ' (attempt ' + attempt + ')');
+        }
+        await new Promise(resolve => setTimeout(resolve, attempt * 2000));
+    }
+    return undefined;
+}
+
+function readHourFile(dir, hour) {
+    const file = join(dir, hour + '.bin');
+    return existsSync(file) ? new Uint8Array(readFileSync(file)) : null;
+}
+
+async function main() {
+    const opts = options(process.argv.slice(2));
+    const daysDir = join(opts.out, 'days');
+    mkdirSync(daysDir, { recursive: true });
+
+    const shapes = decodeShapes(JSON.parse(readFileSync(join(opts.data, 'shapes.json'), 'utf8')));
+    const timetable = new Timetable(JSON.parse(readFileSync(join(opts.data, 'timetable.json'), 'utf8')), shapes);
+
+    const stateFile = join(opts.out, 'state.json');
+    const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : { v: 1, lastHour: null };
+
+    const days = new Map();
+    for (const name of readdirSync(daysDir)) {
+        if (!name.endsWith('.json')) continue;
+        const day = JSON.parse(readFileSync(join(daysDir, name), 'utf8'));
+        days.set(day.date, day);
+    }
+    const recorder = new Recorder(timetable, days);
+
+    const now = opts.now ? Date.parse(opts.now) : Date.now();
+    const lastSettled = Math.floor((now - SETTLE_MS) / HOUR_MS) * HOUR_MS;
+    let next = state.lastHour
+        ? Date.parse(state.lastHour + ':00:00Z') + HOUR_MS
+        : Math.floor((now - FIRST_RUN_HOURS * HOUR_MS) / HOUR_MS) * HOUR_MS;
+    // If the record fell further behind than the relay keeps copies, those hours are gone.
+    next = Math.max(next, lastSettled - (opts.maxHours - 1) * HOUR_MS);
+
+    const base = opts.fromDir ? null : await relayBase(opts.relay);
+    const tally = { hours: 0, withCopies: 0, copies: 0, noTimetable: 0 };
+
+    for (; next <= lastSettled; next += HOUR_MS) {
+        const hour = hourKey(next);
+        const bundle = opts.fromDir ? readHourFile(opts.fromDir, hour) : await fetchHour(base, hour);
+        if (bundle === undefined) {
+            console.warn('Stopping at ' + hour + ': the relay could not be reached. The next run picks up here.');
+            break;
+        }
+        tally.hours++;
+        state.lastHour = hour;
+        if (!bundle) continue;
+
+        // Judged against a timetable that was not in force that day, every verdict would be
+        // wrong. Those hours are left out of the record and said so, not guessed at.
+        if (!timetable.covers(agencyClock(next).dateKey)) {
+            tally.noTimetable++;
+            continue;
+        }
+        const copies = decodeBundle(bundle);
+        if (recorder.addHour(hour, copies)) {
+            tally.withCopies++;
+            tally.copies += copies.length;
+        }
+    }
+
+    for (const date of recorder.touched) {
+        writeFileSync(join(daysDir, date + '.json'), serialiseDay(recorder.days.get(date)));
+    }
+    writeFileSync(stateFile, JSON.stringify(state, null, 2) + '\n');
+
+    console.log('Looked at ' + tally.hours + ' hours; ' + tally.withCopies + ' had copies (' + tally.copies
+        + ' in all), ' + tally.noTimetable + ' fell outside the timetable. Record is complete through '
+        + (state.lastHour || 'nothing yet') + ' UTC; days written: '
+        + ([...recorder.touched].sort().join(', ') || 'none') + '.');
+}
+
+main().catch(error => {
+    console.error(error);
+    process.exit(1);
+});

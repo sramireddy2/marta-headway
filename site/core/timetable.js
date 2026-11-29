@@ -117,6 +117,8 @@ export class Timetable {
             }
         }
         this.tripPattern = trips.p;
+        this.tripStart = trips.s;       // seconds after midnight of the service day; -1 if untimed
+        this.tripEnd = trips.e;
 
         // group -> scheduled trips sorted by departure, exactly as ScheduleIndex holds them
         this.byGroup = new Map();
@@ -154,6 +156,45 @@ export class Timetable {
         if (index === undefined) return null;
         const pattern = this.patterns[this.tripPattern[index]];
         return pattern.shape ? pattern : null;
+    }
+
+    /**
+     * Which scheduled trips are between their first and last stop at this moment.
+     *
+     * This is the timetable's answer to "how many buses should be out right now", which is what
+     * the number of buses actually reporting has to be read against. Like scheduledFor, it counts
+     * yesterday's services too, for the trips that run past midnight.
+     *
+     * @param {{dateKey: string, previousDateKey: string, secondsOfDay: number}} clock agency-local
+     * @returns {{count: number, includes: (tripId: string) => boolean}}
+     */
+    tripsUnderWay(clock) {
+        const today = this.activeOn(clock.dateKey);
+        const yesterday = this.activeOn(clock.previousDateKey);
+        const now = clock.secondsOfDay;
+        const late = now + DAY_SECONDS;
+        const flags = new Uint8Array(this.tripPattern.length);
+        let count = 0;
+        for (let i = 0; i < flags.length; i++) {
+            const start = this.tripStart[i];
+            if (start < 0) continue;
+            const end = this.tripEnd[i];
+            const serviceId = this.patterns[this.tripPattern[i]].serviceId;
+            const runsToday = this.permissive || today.has(serviceId);
+            if ((runsToday && start <= now && now <= end)
+                || (!this.permissive && yesterday.has(serviceId) && start <= late && late <= end)) {
+                flags[i] = 1;
+                count++;
+            }
+        }
+        const index = this.tripIndex;
+        return {
+            count,
+            includes(tripId) {
+                const i = tripId == null ? undefined : index.get(String(tripId));
+                return i !== undefined && flags[i] === 1;
+            }
+        };
     }
 
     /** A route by whatever the live feed calls it: static route_id or short name. */

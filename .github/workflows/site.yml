@@ -21,6 +21,7 @@ on:
     paths:
       - 'site/**'
       - 'tools/**'
+      - 'worker/bundle.js'
       - 'headway-gtfs/**'
       - 'pom.xml'
       - 'package.json'
@@ -73,6 +74,19 @@ jobs:
       # A truncated download or an expired feed still exports as valid JSON. This stops it here.
       - name: Check the export is plausible
         run: node tools/check-site-data.mjs site/data
+
+      # The record of past days is kept on its own branch by history.yml. Until that workflow has
+      # run once there is no such branch, and the site is published with an empty record.
+      - name: Fetch the record
+        run: |
+          if git fetch --depth 1 origin history:history 2>/dev/null; then
+            git worktree add history-data history
+          else
+            mkdir -p history-data
+          fi
+
+      - name: Publish the record with the site
+        run: node tools/history/rollup.mjs history-data site/data/history.json site/data/days
 
       - uses: actions/configure-pages@v5
 

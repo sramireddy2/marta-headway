@@ -44,5 +44,8 @@ headway-bench/results.json
 /site/data/
 node_modules/
 
+# The record of past days lives on the `history` branch; workflows check it out here.
+/history-data/
+
 # Wrangler keeps your Cloudflare account id here.
 .wrangler/

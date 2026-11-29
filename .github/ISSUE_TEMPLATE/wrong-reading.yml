@@ -1,0 +1,42 @@
+name: The map or the record looks wrong
+description: A route shown as bunched, gapped or fine when it was not, or a number that does not add up.
+labels: ["accuracy"]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        This is the most useful kind of report. The more exactly you can say where and when, the
+        more likely it can be reproduced: the raw data is kept for three weeks.
+  - type: input
+    id: route
+    attributes:
+      label: Route and direction
+      placeholder: "Route 15, toward Lindbergh Center"
+    validations:
+      required: true
+  - type: input
+    id: when
+    attributes:
+      label: Date and time (Atlanta time)
+      placeholder: "2 December 2026, about 5:40 PM"
+    validations:
+      required: true
+  - type: textarea
+    id: shown
+    attributes:
+      label: What Headway showed
+      placeholder: "Running together, two buses 0.2 mi apart near Piedmont Ave"
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What was actually happening, and how you know
+      placeholder: "I was at the stop. One bus came, the next was 12 minutes later."
+    validations:
+      required: true
+  - type: input
+    id: link
+    attributes:
+      label: Link, if you have one
+      description: The address with the route selected, or the data file the number came from.

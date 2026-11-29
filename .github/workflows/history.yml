@@ -1,0 +1,77 @@
+# Keeps the record: what the buses were doing, day by day.
+#
+# The relay saves a raw copy of MARTA's vehicle feed every two minutes (worker/relay.js). A few
+# times a day this replays the copies taken since the last run through the same engine the live
+# page uses, and adds the result to one small file per day (tools/history).
+#
+# The record lives on its own branch, `history`, so that main's log stays a log of changes people
+# made. The Pages workflow reads that branch when it publishes, which is how the record reaches
+# the site as /data/history.json and /data/days/.
+#
+# It needs no secrets: the archive is MARTA's public data, read over plain https.
+#
+# If a run fails, nothing is lost - the relay keeps its copies for three weeks, and the next run
+# starts from where the record stops.
+
+name: Record history
+
+on:
+  schedule:
+    # Every six hours, off the hour. The 08:41 run lands just before the daily publish at 09:17.
+    - cron: '41 2,8,14,20 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: history
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # The verdicts depend on the timetable. Using the copy the site is serving means the record
+      # is judged against exactly what visitors' browsers are using, without a five-minute Java
+      # build on every run.
+      - name: Fetch the timetable the site is serving
+        run: |
+          site="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}"
+          mkdir -p site/data
+          curl -fsS --retry 3 -o site/data/timetable.json "$site/data/timetable.json"
+          curl -fsS --retry 3 -o site/data/shapes.json "$site/data/shapes.json"
+          node tools/check-site-data.mjs site/data
+
+      - name: Check out the record so far
+        run: |
+          if git fetch --depth 1 origin history:history 2>/dev/null; then
+            git worktree add history-data history
+          else
+            echo "No record yet; starting one."
+            git worktree add --detach history-data
+            git -C history-data checkout --orphan history
+            git -C history-data rm -rfq .
+          fi
+
+      - name: Bring the record up to date
+        run: node tools/history/build.mjs --out history-data
+
+      - name: Save it
+        run: |
+          cd history-data
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Nothing new to record."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "Record through $(node -p "require('./state.json').lastHour") UTC."
+          git push origin history

@@ -1,0 +1,27 @@
+name: An idea, a question about the method, or data you need
+description: Something Headway should do, a step in the method you doubt, or data that is missing or awkward to use.
+labels: ["idea"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What are you trying to do or find out?
+      description: The goal matters more than the feature. "I want to compare the evening peak before and after a schedule change" is more useful than "add a date picker".
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: What happens now, or what is in the way?
+  - type: dropdown
+    id: who
+    attributes:
+      label: Which best describes you?
+      options:
+        - I ride MARTA
+        - Advocate or community group
+        - Journalist
+        - Researcher or student
+        - Transit agency or government staff
+        - Developer
+        - Something else

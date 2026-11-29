@@ -18,3 +18,25 @@ workers_dev = true
 # Sites allowed to read the feed from a browser, comma-separated, no trailing slash.
 # This is the origin only - scheme and host - not the full address of the page.
 ALLOWED_ORIGINS = "https://sramireddy2.github.io"
+
+# ---------------------------------------------------------------------------- the record
+#
+# Every two minutes the relay keeps a raw copy of the vehicle feed, so that past days can be
+# worked out later (tools/history, .github/workflows/history.yml). 720 copies a day, inside the
+# free plan's 1,000 writes; each is deleted automatically after three weeks.
+#
+# The copies need somewhere to live. One time only:
+#
+#   npx wrangler kv namespace create HISTORY
+#
+# then put the id it prints in place of the one below and deploy again. The id is not a secret:
+# it only names the store, and nothing can reach it without your Cloudflare login. If the
+# kv_namespaces block is removed the schedule still fires but keeps nothing, and the live map is
+# unaffected either way.
+
+[triggers]
+crons = ["*/2 * * * *"]
+
+[[kv_namespaces]]
+binding = "HISTORY"
+id = "39717465f20e419cb9fb058fc5f70b5f"
