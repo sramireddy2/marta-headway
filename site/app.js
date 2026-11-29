@@ -45,6 +45,8 @@ function cssClass(status) {
 const map = L.map('map', { preferCanvas: true, zoomControl: false }).setView([33.755, -84.39], 11);
 // Bottom right, out of the way of the route picker that sits over the map's top-left corner.
 L.control.zoom({ position: 'bottomright' }).addTo(map);
+// A printed map carries a scale bar. Miles and feet, for the same reason distances are below.
+L.control.scale({ position: 'bottomleft', metric: false, imperial: true, maxWidth: 120 }).addTo(map);
 
 L.tileLayer(TILE_URL, {
     maxZoom: 19,
@@ -53,6 +55,13 @@ L.tileLayer(TILE_URL, {
 
 const routeLayer = L.layerGroup().addTo(map);
 const markers = new Map();          // vehicleId -> L.CircleMarker
+const pings = new Map();            // vehicleId -> L.Marker, the ring round a bus in an open problem
+
+// Paper and ink, read from the stylesheet like the status colours, so the map is drawn with the
+// same values as everything round it.
+const INK = css.getPropertyValue('--ink').trim();
+const PAPER = css.getPropertyValue('--paper-lift').trim();
+const FAINT = css.getPropertyValue('--ink-3').trim();
 let fittedOnce = false;
 
 /*
@@ -121,9 +130,12 @@ function render() {
     if (!snapshot) return;
     const byVehicle = statusIndex(snapshot.routes);
 
-    // Buses named in an open alert get a white ring: the specific pair, not the whole route.
-    const flagged = new Set();
-    for (const alert of snapshot.alerts) for (const id of alert.vehicles) flagged.add(id);
+    // Buses named in an open problem are drawn larger with a ring going out from them: the
+    // specific pair, not the whole route.
+    const flagged = new Map();      // vehicleId -> the state of the problem it is part of
+    for (const alert of snapshot.alerts) {
+        for (const id of alert.vehicles) flagged.set(id, alert.status || alert.worstStatus);
+    }
 
     const seen = new Set();
     const points = [];
@@ -160,22 +172,52 @@ function render() {
         marker.$stale = stale;
         // A bus with no verdict is still a bus someone is waiting for. It gets a light outline so
         // it stays findable on the map instead of fading into the streets.
-        // The two severe states are drawn larger as well as in their own colour, so they can be
-        // told from their milder neighbours by size - colour is never the only clue.
+        // A bus with a verdict is a filled dot outlined in ink. One without is a hollow ring, the
+        // way a printed map marks "surveyed, nothing to report" - still findable, never mistaken
+        // for a state. The two severe states are larger, so size backs up the colour.
         const severe = status === 'SEVERE_BUNCHING' || status === 'SEVERE_GAPPING';
+        const judged = status && status !== 'LAYOVER';
         marker.setStyle({
-            color: ringed ? '#ffffff' : status ? '#0b0e13' : '#aeb8c4',
-            weight: ringed ? 2 : status ? 1 : 1.5,
-            fillColor: colour,
-            fillOpacity: status ? 0.95 : 0.7,
-            radius: ringed ? 7.5 : severe ? 6.5 : 5
+            color: judged ? INK : FAINT,
+            weight: ringed ? 2.25 : 1.5,
+            fillColor: judged ? colour : PAPER,
+            fillOpacity: judged ? 1 : 0.85,
+            radius: ringed ? 7.5 : severe ? 6.5 : judged ? 5.5 : 4.5
         });
+
+        let ping = pings.get(bus.vehicleId);
+        if (ringed) {
+            const className = 'ping ' + cssClass(flagged.get(bus.vehicleId));
+            if (!ping) {
+                ping = L.marker(position, {
+                    icon: L.divIcon({ className, iconSize: [0, 0] }),
+                    interactive: false, keyboard: false
+                }).addTo(map);
+                ping.$className = className;
+                pings.set(bus.vehicleId, ping);
+            } else {
+                ping.setLatLng(position);
+                if (ping.$className !== className) {
+                    ping.setIcon(L.divIcon({ className, iconSize: [0, 0] }));
+                    ping.$className = className;
+                }
+            }
+        } else if (ping) {
+            map.removeLayer(ping);
+            pings.delete(bus.vehicleId);
+        }
     }
 
     for (const [id, marker] of markers) {
         if (!seen.has(id)) {
             map.removeLayer(marker);
             markers.delete(id);
+        }
+    }
+    for (const [id, ping] of pings) {
+        if (!seen.has(id)) {
+            map.removeLayer(ping);
+            pings.delete(id);
         }
     }
 
@@ -218,9 +260,13 @@ function popupHtml(bus, info, stale) {
 
 const row = (key, value) => '<dt>' + key + '</dt><dd>' + value + '</dd>';
 
-/** A state as a coloured dot and its name. The name stays in text colour; the dot carries the hue. */
+/**
+ * A state as its glyph and its name. The name stays in ink; the glyph carries the colour, and
+ * its two dots sit as far apart as the state says the buses are.
+ */
 function chip(status) {
-    return '<span class="chip ' + cssClass(status) + '">' + esc(LABEL[status] || status) + '</span>';
+    const glyph = status === 'LAYOVER' ? 'none' : cssClass(status);
+    return '<span class="chip"><i class="glyph ' + glyph + '"></i>' + esc(LABEL[status] || status) + '</span>';
 }
 
 /*
@@ -246,7 +292,7 @@ function meter(ratio, status) {
     return '<div class="meter ' + cssClass(status) + '" role="img" aria-label="Observed gap is '
         + times + ' times the scheduled gap" title="' + times + '× the scheduled gap">'
         + METER_TICKS.map(t => '<i class="m-tick" style="left:' + meterPosition(t).toFixed(1) + '%"></i>').join('')
-        + '<i class="m-fill" style="left:' + (at < 50 ? left : 50).toFixed(1) + '%;width:' + width.toFixed(1) + '%"></i>'
+        + '<i class="m-fill' + (at < 50 ? ' to-left' : '') + '" style="left:' + (at < 50 ? left : 50).toFixed(1) + '%;width:' + width.toFixed(1) + '%"></i>'
         + '<i class="m-mid"></i></div>';
 }
 
@@ -307,7 +353,7 @@ function renderRouteCard() {
     const route = timetable.routes.find(r => r.shortName === selectedRoute);
     const records = snapshot ? snapshot.routes.filter(r => r.routeShortName === selectedRoute) : [];
 
-    let html = '<h2><span class="badge">' + esc(selectedRoute) + '</span><span>'
+    let html = '<h2><span class="key"></span><span class="badge">' + esc(selectedRoute) + '</span><span>'
         + esc(route ? route.longName : '') + '</span></h2>';
     if (!records.length) {
         html += '<div class="rc-dir"><p class="rc-line">No buses are reporting on this route right now.</p></div>';
@@ -405,6 +451,7 @@ const stats = {
     stamp: document.getElementById('stamp')
 };
 const mix = document.getElementById('mix');
+const problemsTile = document.getElementById('tile-problems');
 const legendCounts = new Map();
 for (const node of document.querySelectorAll('#legend [data-count]')) legendCounts.set(node.dataset.count, node);
 let mixSignature = '';
@@ -435,6 +482,7 @@ function renderStats() {
     set(stats.measuredNote, 'of ' + directions + ' with buses out');
     set(stats.even, measured ? Math.round(100 * counts.ON_SCHEDULE / measured) + '%' : '–');
     set(stats.alerts, snapshot.alerts.length);
+    problemsTile.classList.toggle('hot', snapshot.alerts.length > 0);
     set(stats.stamp, stampFormat.format(new Date(snapshot.generatedAtMs)) + ' ET');
 
     for (const key of MIX_ORDER) set(legendCounts.get(key), counts[key]);
@@ -451,8 +499,9 @@ function renderStats() {
         const name = key === 'NONE' ? 'no verdict' : LABEL[key];
         const share = Math.round(100 * counts[key] / directions);
         const segment = document.createElement('i');
-        if (key !== 'NONE') segment.className = cssClass(key);
+        segment.className = key === 'NONE' ? 'none' : cssClass(key);
         segment.style.flex = counts[key] + ' 0 0';
+        segment.style.setProperty('--n', parts.length);     // each segment grows in after the last
         segment.title = name + ': ' + counts[key] + ' of ' + directions + ' (' + share + '%)';
         mix.append(segment);
         parts.push(counts[key] + ' ' + name);
@@ -535,8 +584,9 @@ function drawRoute(fit) {
     if (!selectedRoute) return;
     const route = timetable.routes.find(r => r.shortName === selectedRoute);
     // Deliberately not the route's own brand colour. MARTA paints some routes red and some blue,
-    // and on this map red and blue already mean "running together" and "spread out".
-    const colour = '#d5dde8';
+    // and on this map red and blue already mean "running together" and "spread out". Ink, like
+    // every other line on the sheet, on a paper casing so it reads over the streets.
+    const colour = INK;
 
     const drawn = new Set();
     const bounds = L.latLngBounds([]);
@@ -545,7 +595,8 @@ function drawRoute(fit) {
         drawn.add(pattern.shape.id);
         const latLngs = [];
         for (let i = 0; i < pattern.shape.lat.length; i++) latLngs.push([pattern.shape.lat[i], pattern.shape.lon[i]]);
-        L.polyline(latLngs, { color: colour, weight: 3, opacity: 0.4, interactive: false }).addTo(routeLayer);
+        L.polyline(latLngs, { color: PAPER, weight: 7, opacity: 0.9, interactive: false }).addTo(routeLayer);
+        L.polyline(latLngs, { color: colour, weight: 2.5, opacity: 0.85, interactive: false }).addTo(routeLayer);
         bounds.extend(latLngs);
     }
     if (fit && bounds.isValid()) {
@@ -560,7 +611,11 @@ const about = document.getElementById('about');
 
 /** Opens the sheet at one of its sections. */
 function openAbout(section) {
-    if (!about.open) about.showModal();
+    if (!about.open) {
+        about.showModal();
+        // Focus the sheet itself, not its first button, so opening it does not light up a control.
+        about.focus();
+    }
     const target = document.getElementById('sec-' + section);
     if (target) target.scrollIntoView({ block: 'start' });
     else about.scrollTop = 0;
