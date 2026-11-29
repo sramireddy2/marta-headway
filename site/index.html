@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Headway — Atlanta bus bunching, live</title>
+<meta name="description" content="See where Atlanta's buses are right now, which routes are bunched up, and where a long gap has opened. An independent project built on MARTA's public data.">
+<meta name="theme-color" content="#171b21">
+
+<!--
+  Leaflet from a CDN, pinned to an exact version and guarded by a Subresource Integrity hash, so a
+  compromised CDN produces a page that does not load rather than a page that runs someone else's
+  code. The hashes were computed from the downloaded files.
+-->
+<link rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H"
+      crossorigin="anonymous">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header id="bar">
+  <h1>Headway<span class="sub">Atlanta buses, live</span></h1>
+
+  <label class="route-pick">
+    <span class="visually-hidden">Show one route</span>
+    <select id="route-filter">
+      <option value="">All routes</option>
+    </select>
+  </label>
+
+  <div class="stats">
+    <div class="stat"><b id="stat-buses">–</b><span>buses</span></div>
+    <div class="stat"><b id="stat-routes">–</b><span>routes</span></div>
+    <div class="stat alerting"><b id="stat-alerts">–</b><span>problems</span></div>
+  </div>
+
+  <div id="conn" class="conn connecting" role="status">
+    <i></i><span id="conn-text">loading</span>
+  </div>
+</header>
+
+<div id="notice" class="notice" hidden></div>
+
+<main>
+  <div id="map"></div>
+
+  <aside id="panel">
+    <section id="route-card" class="route-card" hidden></section>
+
+    <div class="panel-head">
+      <h2>Problems right now</h2>
+      <p class="hint">One row per route and direction. Tap a row to see the buses involved.</p>
+    </div>
+    <ul id="alerts"></ul>
+    <div id="alerts-empty" class="empty">No route is bunched or gapped right now.</div>
+
+    <div class="legend">
+      <div><i class="sw severe-bunching"></i> running together <span>&le; &frac14; of the gap</span></div>
+      <div><i class="sw bunching"></i> bunched <span>&le; &frac12;</span></div>
+      <div><i class="sw on-schedule"></i> evenly spaced</div>
+      <div><i class="sw gapping"></i> spread out <span>&ge; 1&frac12;&times;</span></div>
+      <div><i class="sw severe-gapping"></i> long gap <span>&ge; 2&frac12;&times;</span></div>
+      <div><i class="sw layover"></i> waiting at the end of the line, or cannot say</div>
+      <p class="hint">
+        Spacing between buses compared with what the timetable implies.
+        Positions come from MARTA's public feed and are usually 10&ndash;30 seconds old.
+      </p>
+      <p class="hint fine">
+        An independent project. Not affiliated with or endorsed by MARTA.
+        <a href="https://github.com/sramireddy2/marta-headway" rel="noopener">How it works &amp; source</a>
+      </p>
+    </div>
+  </aside>
+</main>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH"
+        crossorigin="anonymous"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

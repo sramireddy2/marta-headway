@@ -105,6 +105,21 @@ public final class ServiceCalendar implements Serializable {
                 .anyMatch(s -> !date.isBefore(s.startDate()) && !date.isAfter(s.endDate()));
     }
 
+    /** The raw weekly patterns, for {@link SiteDataExporter}. */
+    ImmutableMap<String, WeeklyService> weekly() {
+        return weekly;
+    }
+
+    /** Services switched on for specific dates, for {@link SiteDataExporter}. */
+    ImmutableMap<LocalDate, ImmutableSet<String>> added() {
+        return added;
+    }
+
+    /** Services switched off for specific dates, for {@link SiteDataExporter}. */
+    ImmutableMap<LocalDate, ImmutableSet<String>> removed() {
+        return removed;
+    }
+
     public int serviceCount() {
         return weekly.size();
     }

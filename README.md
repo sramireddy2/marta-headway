@@ -18,7 +18,7 @@ If a bus is scheduled every 10 minutes, you shouldn't wait 25 just to watch thre
 <br/>
 
 ![Live map](https://img.shields.io/badge/live_map-once_a_second-0ea5e9?style=flat-square)
-![Tests](https://img.shields.io/badge/tests-202-22c55e?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-207_Java_+_54_JS-22c55e?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-a855f7?style=flat-square)
 ![No API key](https://img.shields.io/badge/MARTA_feed-no_API_key-f59e0b?style=flat-square)
 
@@ -41,7 +41,7 @@ Each piece is there because a real constraint showed up, not because a tutorial 
 | **Stream** | ![Spark](https://img.shields.io/badge/Spark_4.1-E25A1C?style=flat-square&logo=apachespark&logoColor=white) | Snap GPS onto the route, measure gaps, classify bunching vs gapping. |
 | **API** | ![Spring](https://img.shields.io/badge/Spring_Boot_3.5-6DB33F?style=flat-square&logo=springboot&logoColor=white) REST + WebSocket | Turns a history of measurements into "what is true right now." |
 | **Map** | ![Leaflet](https://img.shields.io/badge/Leaflet_1.9-199900?style=flat-square&logo=leaflet&logoColor=white) vanilla JS | Three static files. No framework, no bundler. |
-| **Run / proof** | ![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white) ![JUnit](https://img.shields.io/badge/JUnit_5-25A162?style=flat-square&logo=junit5&logoColor=white) JMH | Kafka + Spark in Compose. 202 tests plus concurrency benchmarks. |
+| **Run / proof** | ![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white) ![JUnit](https://img.shields.io/badge/JUnit_5-25A162?style=flat-square&logo=junit5&logoColor=white) JMH | Kafka + Spark in Compose. 207 Java tests, 54 JavaScript, plus concurrency benchmarks. |
 
 ```
 MARTA live feed  →  Kafka (by route)  →  Spark (gaps)  →  Spring Boot  →  Leaflet map
@@ -92,7 +92,7 @@ Parked buses at a terminal are excluded (stationary **and** near a route end). R
 **Java 21** (not 25) and **Docker Desktop**. The Maven wrapper downloads itself.
 
 ```bash
-.\mvnw.cmd clean package          # also runs 202 tests
+.\mvnw.cmd clean package          # also runs 207 tests
 docker compose up -d              # wait until `docker compose ps` says healthy
 ```
 
@@ -120,6 +120,44 @@ Get-CimInstance Win32_Process -Filter "Name='java.exe'" | Where-Object { $_.Comm
 
 ---
 
+## The hosted version (no server, no cost)
+
+Everything above needs Kafka, Spark and two JVMs, which is fine on a laptop and not something to pay for every month. So there is a second way to run Headway, in [`site/`](site/): the same maths, in the browser, served as static files from GitHub Pages.
+
+```
+MARTA live feed  →  relay (15s cache)  →  your browser: decode, snap to route, measure gaps  →  map
+```
+
+- **The page** is plain HTML, CSS and JavaScript modules. No framework, no build step.
+- **The timetable** is boiled down from MARTA's 140 MB zip to about 200 KB by `SiteDataExporter`, which reuses the Java loader. A GitHub Action rebuilds it every day.
+- **The relay** exists because MARTA's feed does not send the header that lets a browser read it. [`worker/relay.js`](worker/relay.js) is a ~100-line Cloudflare Worker that fetches the feed, caches it for 15 seconds and adds that header. It can only reach two fixed MARTA URLs.
+
+It adds things a rider wants and a dispatcher does not: pick your route and see its path, a plain-language verdict per direction ("two buses are only 0.3 mi apart; the longest wait is about 24 min"), a phone layout, and a link you can share (`#route=39`).
+
+**Try it locally** — Node 22, nothing to install:
+
+```bash
+.\mvnw.cmd -q -pl headway-gtfs compile exec:java "-Dexec.skip=false" "-Dexec.mainClass=dev.headway.gtfs.SiteDataExporter"
+npm run dev                       # http://localhost:8788/
+npm test                          # 54 tests of the browser-side maths and the relay
+```
+
+**Put it online:**
+
+1. `cd worker`, then `npx wrangler login` and `npx wrangler deploy`. Free Cloudflare account. It prints the relay's address.
+2. Paste that address plus `/vehiclepositions.pb` into `FEED_URL` in [`site/config.js`](site/config.js). If your Pages address is not `sramireddy2.github.io`, change `ALLOWED_ORIGINS` in [`worker/wrangler.toml`](worker/wrangler.toml) too.
+3. In the repository's **Settings → Pages**, set the source to **GitHub Actions**, then push. [`site.yml`](.github/workflows/site.yml) tests, builds the timetable and publishes.
+
+**What it cannot do**, said plainly:
+
+- It only knows what it has seen since you opened the page. An alert that says "for at least 4 min" means *this tab* has watched it for 4 minutes. There is no history yet.
+- The free relay allows 100,000 requests a day — roughly 550 hours of people looking at the map.
+- On the 11 routes where one direction follows more than one path (branches and short-turns: 2, 3, 20, 23, 26, 71, 89, 121, 140, 180, 193), it says "cannot say" instead of guessing. See below for why.
+
+Not affiliated with or endorsed by MARTA.
+
+---
+
 ## Layout
 
 ```
@@ -129,6 +167,10 @@ headway-ingest     MARTA → Kafka
 headway-stream     Spark gap maths
 headway-api        REST, WebSocket, map
 headway-bench      JMH concurrency numbers
+
+site/              the hosted version: static page + the same maths in JavaScript
+worker/            Cloudflare Worker that relays MARTA's feed to the browser
+tools/             local dev server and the JavaScript tests
 ```
 
 Spark and Spring Boot live in separate modules because their dependency trees fight. Kafka: `HEADWAY_KAFKA_BOOTSTRAP` (default `localhost:9092`).
@@ -144,6 +186,10 @@ Spark and Spring Boot live in separate modules because their dependency trees fi
 - Spark crashed because checkpoints lived on a OneDrive bind mount. Non-atomic renames. Move them off the synced folder.
 - Spring Boot in the parent POM downgraded Netty for Spark. A shared BOM is a constraint on every module, not a suggestion.
 - I published "93% of pings are duplicates." Measured: **51%**. Corrected everywhere it appeared.
+- Route 89 inbound looked like "a bus every 4 minutes". It is two branches, each every 30, leaving different terminals at 07:30 and 07:34. Departure times at different first stops are not a headway. The hosted site now refuses to judge those routes; the Spark job still does, and is wrong there.
+- The live feed's `route_id` changed from the short name (`"15"`) to the static id (`"29168"`) without notice. Joining through `trip_id` survived it. Joining on route would have matched zero rows again.
+- CARTO's dark map tiles started returning an image that says "API KEY REQUIRED". The hosted site uses OpenStreetMap's tiles, darkened with a CSS filter. The local dashboard still points at CARTO.
+- Opened in a background tab, the map fit Atlanta into a 0×0 box and chose zoom level 0: the whole planet, every bus under one dot.
 
 JMH on an 8-core Ultra 7: `synchronized` is fastest single-threaded and **slows down** at 8 threads; the lock-free-then-`compute` path used here goes the other way. Run `java -jar headway-bench/target/benchmarks.jar` (~20 min).
 
@@ -158,7 +204,7 @@ JMH on an 8-core Ultra 7: `synchronized` is fastest single-threaded and **slows 
 
 No API key. The poller will not request faster than once per 15 seconds.
 
-Map tiles: [CARTO](https://carto.com/attributions). Map data: [OpenStreetMap](https://www.openstreetmap.org/copyright).
+Map tiles: [CARTO](https://carto.com/attributions) in the local dashboard, [OpenStreetMap](https://www.openstreetmap.org/copyright) in the hosted site. Map data: OpenStreetMap contributors.
 
 ## License
 

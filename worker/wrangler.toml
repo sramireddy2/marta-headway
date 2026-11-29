@@ -1,0 +1,20 @@
+# Cloudflare Worker that lets the hosted site read MARTA's live feed. See relay.js.
+#
+#   cd worker
+#   npx wrangler login       # opens a browser, once
+#   npx wrangler deploy      # prints the relay's address
+#
+# Then paste that address, plus /vehiclepositions.pb, into site/config.js.
+
+name = "headway-relay"
+main = "relay.js"
+compatibility_date = "2026-11-01"
+
+# Free plan: 100,000 requests a day. Each open tab asks three times a minute and stops while it
+# is hidden, so that is roughly 550 hours of people looking at the map per day.
+workers_dev = true
+
+[vars]
+# Sites allowed to read the feed from a browser, comma-separated, no trailing slash.
+# This is the origin only - scheme and host - not the full address of the page.
+ALLOWED_ORIGINS = "https://sramireddy2.github.io"

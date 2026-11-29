@@ -132,6 +132,15 @@ public final class ScheduleIndex implements Serializable {
         return Optional.of(new Scheduled(headwaySeconds, speed, nearby.size()));
     }
 
+    /**
+     * Every scheduled trip, grouped and sorted by departure. Package-private: it exists so
+     * {@link SiteDataExporter} can write the timetable out for the static site, which has to do
+     * this same lookup in a browser.
+     */
+    ImmutableMap<String, ImmutableList<ScheduledTrip>> tripsByGroup() {
+        return byGroup;
+    }
+
     public ServiceCalendar calendar() {
         return calendar;
     }

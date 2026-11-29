@@ -1,0 +1,10 @@
+{
+  "name": "headway-site",
+  "private": true,
+  "type": "module",
+  "description": "Tooling for the static, hosted version of Headway. The Java build does not use this file.",
+  "scripts": {
+    "dev": "node tools/dev-server.mjs",
+    "test": "node --test \"tools/test/*.test.mjs\""
+  }
+}
