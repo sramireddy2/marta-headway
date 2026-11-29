@@ -31,7 +31,7 @@ On a frequent route nobody reads a timetable, so the gap between buses *is* the 
 
 ## What it does
 
-| | |
+| Part | What you get |
 | :--- | :--- |
 | **[Live map](https://sramireddy2.github.io/marta-headway/)** | Every bus reporting to MARTA's feed, coloured by how its route is spaced. Pick a route for a plain-language verdict per direction. Updates every 20 seconds. |
 | **[The record](https://sramireddy2.github.io/marta-headway/record.html)** | What the buses were doing on past days: evenly spaced time, bunching by time of day, frequent routes against the rest, and every route and direction ranked. |
@@ -59,18 +59,19 @@ The full method, with its settings and figures, is on the site under [Method](ht
 No server, no database and no API key. The whole calculation runs in the visitor's browser; everything else is static files and two scheduled jobs, all on free tiers.
 
 ```mermaid
-flowchart LR
-    feed["MARTA live feed"] --> relay["Relay<br/>Cloudflare Worker<br/>15 s cache"]
-    relay -- "every 20 s" --> browser["Browser<br/>snap, measure, classify"]
-    browser --> map["Live map"]
-    relay -- "copy every 2 min" --> archive[("Archive<br/>21 days")]
-    archive --> replay["GitHub Actions<br/>replay and count<br/>every 6 h"]
-    replay --> history["history branch<br/>one file per day"]
-    gtfs["MARTA timetable"] --> build["GitHub Actions<br/>daily build"]
+flowchart TD
+    feed["MARTA live feed"] --> relay["Relay: Cloudflare Worker, 15 s cache"]
+    gtfs["MARTA timetable"] --> build["GitHub Actions: daily build"]
+
+    relay -- "every 20 s" --> browser["Your browser: snap, measure, classify"]
+    relay -- "copy every 2 min" --> archive[("Archive, kept 21 days")]
+    archive --> replay["GitHub Actions: replay and count, every 6 h"]
+    replay --> history["history branch: one file per day"]
     history --> build
     build --> pages["GitHub Pages"]
     pages --> browser
-    pages --> record["Record page<br/>and open data"]
+    browser --> map["Live map"]
+    pages --> record["Record page and open data"]
 ```
 
 The record is made by replaying the archived copies through the same engine the live map runs, so a figure on the record page and a colour on the map come from one piece of code: [`site/core/`](site/core/).
