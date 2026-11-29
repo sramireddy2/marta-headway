@@ -631,6 +631,11 @@ for (const button of about.querySelectorAll('[data-section]')) {
     });
 }
 about.querySelector('[data-close]').addEventListener('click', () => about.close());
+
+// A link from elsewhere - the record sheet, an email - can open the note at a section.
+if (['summary', 'method', 'data', 'limits'].includes(location.hash.slice(1))) {
+    openAbout(location.hash.slice(1));
+}
 // A click on the dimmed area beside the sheet lands on the dialog element itself.
 about.addEventListener('click', event => { if (event.target === about) about.close(); });
 

@@ -1189,3 +1189,570 @@ figcaption {
     .brand-mark { display: none; }
     .conn { font-size: 10.5px; }
 }
+
+/* ================================================================ the record sheet */
+
+/*
+ * record.html is a second sheet of the same drawing set: same title block, same paper, but a
+ * report to be read down the page instead of a map to be watched. So this one scrolls.
+ */
+html.scrolls, html.scrolls body { height: auto; }
+html.scrolls body { display: block; }
+html.scrolls .titleblock { position: sticky; top: 0; z-index: 20; }
+
+.report {
+    max-width: 1140px;
+    margin: 0 auto;
+    padding: 52px 30px 96px;
+    counter-reset: note;
+}
+
+.report-head,
+.plank {
+    animation: rise 0.65s var(--ease) both;
+    animation-delay: calc(0.35s + var(--i, 0) * 0.12s);
+}
+
+.report h1 {
+    margin: 0 0 26px;
+    padding-bottom: 24px;
+    font: 800 76px/0.93 var(--display);
+    letter-spacing: 0.012em;
+    text-transform: uppercase;
+    text-wrap: balance;
+    background: linear-gradient(var(--accent), var(--accent)) left bottom / 72px 5px no-repeat;
+}
+
+.report .lede { max-width: 780px; margin-bottom: 30px; }
+.report .facts { margin-bottom: 0; }
+.report .facts dd { font: 700 26px/1.1 var(--display); letter-spacing: 0.03em; }
+
+/* Said in the red pencil, because it changes how everything below should be read. */
+.caution {
+    max-width: 780px;
+    margin: 24px 0 0;
+    padding: 11px 16px 10px;
+    border-left: 5px solid var(--accent);
+    background: rgba(216, 56, 28, 0.07);
+    font-size: 15px;
+    line-height: 1.5;
+}
+
+.plank {
+    margin-top: 60px;
+    counter-increment: note;
+}
+
+.plank h2 {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    margin: 0 0 24px;
+    padding-top: 20px;
+    border-top: 2.5px solid var(--ink);
+    font: 800 34px/1 var(--display);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+}
+
+.plank .key { width: 30px; height: 30px; font-size: 20px; }
+.plank .key::before { padding-top: 2px; }
+
+/* ---------- figures 1 and 2: a column per day ---------- */
+
+.figrow {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 24px;
+}
+
+.figrow .figure { margin: 0; min-width: 0; }
+
+/*
+ * The plot is the box between the top padding (room for a value) and the bottom padding (room
+ * for the date). Its four gridlines are quarters of 100%, drawn as one repeating gradient.
+ */
+.bars {
+    position: relative;
+    display: flex;
+    align-items: stretch;
+    gap: 4px;
+    height: 230px;
+    padding: 24px 0 36px;
+}
+
+.bars::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 24px;
+    bottom: 36px;
+    border-bottom: 1.5px solid var(--ink);
+    background: linear-gradient(var(--rule) 1px, transparent 1px) 0 0 / 100% 25%;
+}
+
+.bar-col {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: center;
+    outline-offset: 3px;
+}
+
+.bar-col i {
+    display: block;
+    width: 100%;
+    max-width: 24px;
+    border: 1px solid var(--ink);
+    border-bottom: 0;
+    background: var(--ink);
+    transform-origin: bottom;
+    animation: grow-up 0.7s var(--ease) both;
+    animation-delay: calc(0.7s + var(--n, 0) * 0.03s);
+}
+
+/* Green only where the colour means the state: these columns ARE "evenly spaced". */
+.even-bars .bar-col i { background: var(--on-schedule); }
+.bar-col:hover i, .bar-col:focus-visible i { background: var(--accent); }
+
+.bar-val {
+    margin-bottom: 4px;
+    font: 500 11px/1 var(--mono);
+    white-space: nowrap;
+}
+
+.bar-date {
+    position: absolute;
+    top: calc(100% + 7px);
+    left: 50%;
+    transform: translateX(-50%);
+    font: 500 11px/1.2 var(--mono);
+    color: var(--ink-2);
+    text-align: center;
+}
+
+.bar-date em { display: block; font-style: normal; color: var(--ink-3); }
+
+.bars-empty { margin: auto; font-style: italic; color: var(--ink-3); }
+
+/* ---------- what a mark says when pointed at or tabbed to ---------- */
+
+[data-tip] { position: relative; }
+
+[data-tip]:hover::after,
+[data-tip]:focus-visible::after {
+    content: attr(data-tip);
+    position: absolute;
+    bottom: calc(100% + 9px);
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 30;
+    width: max-content;
+    max-width: 240px;
+    padding: 7px 10px 6px;
+    background: var(--ink);
+    color: var(--paper);
+    font: 500 12.5px/1.4 var(--text);
+    text-align: left;
+    white-space: normal;
+    box-shadow: 3px 3px 0 rgba(20, 35, 63, 0.2);
+    pointer-events: none;
+}
+
+/* Near an edge the note hangs from that edge instead of running off the sheet. */
+.bar-col:nth-child(-n+4)[data-tip]::after,
+.split i:first-child[data-tip]::after { left: 0; transform: none; }
+.bar-col:nth-last-child(-n+4)[data-tip]::after,
+.split i:last-child:not(:first-child)[data-tip]::after { left: auto; right: 0; transform: none; }
+
+.tableview { margin-top: 18px; }
+
+.tableview summary {
+    display: inline-block;
+    padding: 6px 12px 5px;
+    border: 1.5px solid var(--ink);
+    font: 600 11.5px/1 var(--text);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    cursor: pointer;
+    list-style: none;
+}
+
+.tableview summary::-webkit-details-marker { display: none; }
+.tableview summary:hover, .tableview[open] summary { background: var(--ink); color: var(--paper); }
+.tableview .plain { margin-top: 18px; }
+.tableview .plain td { font-variant-numeric: tabular-nums; }
+
+/* ---------- the ledger: one line per route and direction ---------- */
+
+.controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px 30px;
+    margin-bottom: 22px;
+}
+
+.controls fieldset {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.controls legend {
+    float: left;
+    margin-right: 11px;
+    padding: 0;
+    font: 500 10px/1.3 var(--mono);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+}
+
+.controls input { position: absolute; opacity: 0; pointer-events: none; }
+
+.controls label span {
+    display: block;
+    margin-left: -1.5px;
+    padding: 7px 12px 6px;
+    border: 1.5px solid var(--ink);
+    background: var(--paper-lift);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s, color 0.15s;
+}
+
+.controls label:first-of-type span { margin-left: 0; }
+.controls label span:hover { background: var(--paper-2); }
+.controls input:checked + span { background: var(--ink); color: var(--paper); }
+.controls input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.controls input:disabled + span { color: var(--ink-3); border-style: dashed; cursor: not-allowed; background: none; }
+
+.keyline {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 22px;
+    margin: 0 0 14px;
+    padding: 0;
+    list-style: none;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.keyline li { display: flex; align-items: center; gap: 8px; }
+
+.ledger-head,
+.ledger-row {
+    display: grid;
+    grid-template-columns: 54px minmax(130px, 1.25fr) minmax(170px, 2.4fr) 78px 62px 72px 74px;
+    column-gap: 16px;
+    align-items: center;
+}
+
+.ledger-head {
+    padding: 0 0 8px;
+    border-bottom: 1.5px solid var(--ink);
+    font: 500 9.5px/1.4 var(--mono);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+}
+
+.ledger-row {
+    padding: 9px 0 8px;
+    border-bottom: 1px solid var(--rule);
+    transition: background-color 0.15s;
+}
+
+.ledger-row:hover { background: rgba(232, 224, 205, 0.6); }
+
+.ledger .num { text-align: right; }
+.ledger-row .num { font: 500 13.5px/1 var(--mono); }
+.ledger-row .hours { color: var(--ink-3); }
+
+.ledger-row a.badge { text-decoration: none; justify-self: start; transition: background-color 0.15s; }
+.ledger-row a.badge:hover { background: var(--accent); color: var(--paper); }
+
+.ledger-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+}
+
+.ledger-words { display: none; }
+
+.ledger-row.faint .ledger-name,
+.ledger-row.faint .num { color: var(--ink-3); }
+.ledger-row.faint .badge { background: var(--ink-3); }
+
+/* The share of judged time in each state, as one bar split in up to five. */
+.split { display: flex; gap: 2px; height: 14px; }
+
+.split i {
+    min-width: 2px;
+    border: 1px solid var(--ink);
+    background: var(--status);
+    transform-origin: left;
+    animation: grow 0.5s var(--ease) both;
+}
+
+.split.too-little {
+    border: 1px solid var(--ink-3);
+    background: repeating-linear-gradient(135deg, var(--ink-3) 0 1px, transparent 1px 5px);
+}
+
+.ledger-rule {
+    padding: 22px 0 7px;
+    border-bottom: 1px solid var(--rule-2);
+    font: 500 10px/1.4 var(--mono);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+}
+
+.foot-note { margin: 14px 0 0; font-size: 13px; font-style: italic; color: var(--ink-3); }
+
+.report .limits { max-width: 780px; font-size: 15.5px; line-height: 1.6; color: var(--ink-2); }
+.report .limits b { color: var(--ink); }
+.report .smallprint { max-width: 780px; }
+
+@keyframes grow-up { from { transform: scaleY(0); } }
+
+/* On a phone the title block has room for one link beside the "live" cell. The record gets it;
+   the method note is still a tap away at the foot of the page and from the record itself. */
+@media (max-width: 560px) {
+    .tb-nav button[data-about="method"] { display: none; }
+}
+
+@media (max-width: 900px) {
+    .figrow { grid-template-columns: 1fr; }
+    .report h1 { font-size: 58px; }
+}
+
+@media (max-width: 820px) {
+    html.scrolls .titleblock { z-index: 1000; }
+    .tb-nav .tb-opt { display: none; }
+    .tb-nav a.tb-keep, html.scrolls .tb-nav a:not(.tb-opt) { display: flex; padding: 0 12px; }
+
+    .report { padding: 30px 16px 64px; }
+    .report h1 { font-size: 46px; }
+    .report .facts dd { font-size: 22px; }
+    .plank { margin-top: 44px; }
+    .plank h2 { font-size: 27px; }
+    .bars { height: 200px; gap: 2px; }
+    .bar-val { font-size: 9.5px; }
+
+    .controls { gap: 12px; }
+    .controls legend { float: none; width: 100%; margin: 0 0 6px; }
+    .controls label span { padding: 8px 10px 7px; }
+
+    /* Three lines per direction: who, the bar, then the numbers in words. */
+    .ledger-head { display: none; }
+    .ledger-row {
+        grid-template-columns: 50px minmax(0, 1fr) auto;
+        row-gap: 8px;
+        padding: 12px 0 11px;
+    }
+    .ledger-row > :nth-child(3) { grid-column: 1 / -1; grid-row: 2; }
+    .ledger-row > .num:not(.hours) { display: none; }
+    .ledger-row > .hours { grid-column: 3; grid-row: 1; }
+    .ledger-words {
+        display: block;
+        grid-column: 1 / -1;
+        grid-row: 3;
+        font: 500 12px/1.3 var(--mono);
+        color: var(--ink-2);
+    }
+}
+
+/* ---------- the record sheet: findings, the "when" grid, tiers, and a direction's detail ---------- */
+
+.findings {
+    max-width: 820px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: finding;
+}
+
+.findings li {
+    position: relative;
+    padding: 13px 0 12px 54px;
+    border-bottom: 1px solid var(--rule);
+    font-size: 17px;
+    line-height: 1.5;
+    counter-increment: finding;
+}
+
+.findings li::before {
+    content: counter(finding, decimal-leading-zero);
+    position: absolute;
+    left: 0;
+    top: 15px;
+    font: 600 14px/1.5 var(--mono);
+    color: var(--accent);
+}
+
+.controls.compact { margin-bottom: 16px; }
+
+/* Part of the day against kind of day. One ink, deeper for more. */
+.grid {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 3px;
+    table-layout: fixed;
+}
+
+.grid th {
+    padding: 0 6px 6px 0;
+    font: 500 9.5px/1.4 var(--mono);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    text-align: left;
+    color: var(--ink-3);
+}
+
+.grid thead th { text-align: center; }
+.grid tbody th { width: 34%; white-space: nowrap; }
+
+.grid .cell {
+    height: 38px;
+    border: 1px solid var(--ink);
+    background: color-mix(in srgb, var(--ink) calc(6% + var(--depth, 0) * 82%), var(--paper-lift));
+    font: 600 14px/1 var(--mono);
+    text-align: center;
+    color: var(--ink);
+}
+
+.grid .cell.deep { color: var(--paper); }
+.grid .cell.none { border-style: dashed; border-color: var(--ink-3); background: none; color: var(--ink-3); }
+
+.tier { padding: 4px 0 18px; }
+.tier + .tier { padding-top: 18px; border-top: 1px solid var(--rule-2); }
+.tier-name { display: flex; align-items: baseline; gap: 10px; margin-bottom: 9px; }
+.tier-name b { font: 700 19px/1 var(--display); letter-spacing: 0.06em; text-transform: uppercase; }
+.tier-name span { font-size: 12.5px; color: var(--ink-3); }
+.tier .split { height: 18px; }
+.tier-nums { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 9px; font-size: 13px; color: var(--ink-2); }
+.tier-nums b { font: 600 14px var(--mono); color: var(--ink); }
+
+/* The ledger gains a column, and a direction opens to show its breakdown. */
+.ledger-head,
+.ledger-row {
+    grid-template-columns: 54px minmax(130px, 1.3fr) minmax(150px, 2.2fr) 74px 58px 68px 84px 70px;
+}
+
+button.ledger-name {
+    display: flex;
+    align-items: baseline;
+    gap: 9px;
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: left;
+    cursor: pointer;
+}
+
+button.ledger-name span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-decoration: underline;
+    text-decoration-color: var(--rule-2);
+    text-underline-offset: 4px;
+}
+
+button.ledger-name:hover span { text-decoration-color: var(--accent); }
+
+button.ledger-name em {
+    flex-shrink: 0;
+    padding: 2px 5px 1px;
+    border: 1px solid var(--ink-3);
+    font: 500 9px/1.2 var(--mono);
+    font-style: normal;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--ink-2);
+}
+
+.ledger-row.open { background: var(--paper-2); border-bottom-color: transparent; }
+
+.ledger-detail {
+    padding: 4px 0 22px 70px;
+    border-bottom: 1.5px solid var(--ink);
+    background: var(--paper-2);
+    animation: rise 0.3s var(--ease) both;
+}
+
+.d-lede { margin: 0 14px 16px 0; font-size: 14px; line-height: 1.5; color: var(--ink-2); }
+.d-lede b { color: var(--ink); }
+
+.d-grid {
+    display: grid;
+    grid-template-columns: 1.15fr 1fr 1fr;
+    gap: 22px 30px;
+    padding-right: 16px;
+}
+
+.d-block h4 {
+    margin: 0 0 9px;
+    font: 500 9.5px/1.4 var(--mono);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+}
+
+.d-row {
+    display: grid;
+    grid-template-columns: 112px 1fr 38px;
+    align-items: center;
+    column-gap: 10px;
+    padding: 3px 0;
+    font-size: 12.5px;
+}
+
+.d-row .split { height: 10px; }
+.d-row .num { font: 500 12px var(--mono); text-align: right; }
+.d-note { margin: 8px 0 0; font-size: 12px; font-style: italic; color: var(--ink-3); }
+
+/* Ten stretches of the route, first stop on the left. */
+.strip { display: flex; gap: 2px; height: 22px; }
+
+.strip i {
+    flex: 1;
+    border: 1px solid var(--ink);
+    background: color-mix(in srgb, var(--accent) calc(4% + var(--depth, 0) * 92%), var(--paper-lift));
+}
+
+.strip-ends {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 5px;
+    font: 500 10px/1.3 var(--mono);
+    color: var(--ink-2);
+}
+
+.strip-ends span:last-child { text-align: right; }
+
+@media (max-width: 900px) {
+    .d-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 820px) {
+    .findings li { padding-left: 42px; font-size: 15.5px; }
+    .ledger-row { grid-template-columns: 50px minmax(0, 1fr) auto; }
+    .ledger-detail { padding-left: 0; }
+    .d-row { grid-template-columns: 104px 1fr 36px; }
+    .grid tbody th { width: 40%; white-space: normal; }
+}

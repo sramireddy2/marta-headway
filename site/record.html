@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en" class="scrolls">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The record — Headway</title>
+<meta name="description" content="How evenly MARTA's buses were spaced, day by day and route by route, from a copy of the live feed taken every two minutes. An independent project.">
+<meta name="theme-color" content="#10244a">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Headway — the record of how evenly Atlanta's buses were spaced">
+<meta property="og:description" content="Day by day and route by route, from a copy of MARTA's live feed taken every two minutes.">
+<meta property="og:url" content="https://sramireddy2.github.io/marta-headway/record.html">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2310244a'/%3E%3Cpath d='M4 16h24' stroke='%23f1ebdd' stroke-width='1.5'/%3E%3Ccircle cx='8' cy='16' r='3.6' fill='%23d8381c' stroke='%23f1ebdd' stroke-width='1.2'/%3E%3Ccircle cx='14' cy='16' r='3.6' fill='%23d8381c' stroke='%23f1ebdd' stroke-width='1.2'/%3E%3Ccircle cx='25' cy='16' r='3.6' fill='%23f1ebdd'/%3E%3C/svg%3E">
+
+<script>
+  if (location.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+    location.replace('https://' + location.host + location.pathname + location.search + location.hash);
+  }
+</script>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@600;700;800&family=Overpass:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Overpass+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="titleblock">
+  <a class="tb-brand" href="./" aria-label="Headway, live map">
+    <svg class="brand-mark" viewBox="0 0 40 16" aria-hidden="true">
+      <path d="M1 8h38" />
+      <circle class="close" cx="6" cy="8" r="4" />
+      <circle class="close" cx="14" cy="8" r="4" />
+      <circle class="even" cx="33" cy="8" r="4" />
+    </svg>
+    <span class="brand-name">Headway</span>
+  </a>
+
+  <div class="tb-cell tb-project">
+    <span>Sheet</span>
+    <b>The record: how evenly the buses were spaced</b>
+  </div>
+  <div class="tb-cell tb-source">
+    <span>Covers</span>
+    <b id="rec-range">–</b>
+  </div>
+  <div class="tb-cell tb-reading">
+    <span>Added to</span>
+    <b id="rec-updated">–</b>
+  </div>
+
+  <nav class="tb-nav" aria-label="Headway">
+    <a href="./">Live map</a>
+    <a href="./#method" class="tb-opt">Method</a>
+    <a href="https://github.com/sramireddy2/marta-headway" rel="noopener" class="tb-opt">Source</a>
+  </nav>
+</header>
+
+<main class="report">
+
+  <header class="report-head" style="--i:0">
+    <p class="eyebrow">The record</p>
+    <h1>How evenly the buses were spaced</h1>
+    <p class="lede" id="rec-lede">Loading the record.</p>
+
+    <dl class="facts">
+      <div><dt>Days recorded</dt><dd id="fact-days">–</dd></div>
+      <div><dt>Hours recorded</dt><dd id="fact-hours">–</dd></div>
+      <div><dt>Readings taken</dt><dd id="fact-readings">–</dd></div>
+      <div><dt>Directions ranked</dt><dd id="fact-ranked">–</dd></div>
+    </dl>
+
+    <p class="caution" id="rec-caution" hidden></p>
+  </header>
+
+  <section class="plank" id="findings-plank" style="--i:1" aria-labelledby="findings-title" hidden>
+    <h2 id="findings-title"><span class="key"></span>What the record says so far</h2>
+    <ol class="findings" id="findings"></ol>
+    <p class="foot-note">Each line is written by the same rules every time, and only when there are
+      enough readings behind both sides of it. None of them says why.</p>
+  </section>
+
+  <section class="plank" style="--i:2" aria-labelledby="days-title">
+    <h2 id="days-title"><span class="key"></span>Day by day</h2>
+    <div class="figrow">
+      <figure class="figure">
+        <div class="bars even-bars" id="chart-even"></div>
+        <figcaption><b>Figure 1.</b> Of the readings in which a route could be judged, the share
+          that were evenly spaced.</figcaption>
+      </figure>
+      <figure class="figure">
+        <div class="bars" id="chart-reporting"></div>
+        <figcaption><b>Figure 2.</b> Of the trips the timetable had under way, the share that had
+          a bus reporting in MARTA's feed.</figcaption>
+      </figure>
+    </div>
+    <details class="tableview">
+      <summary>Show both as a table</summary>
+      <table class="plain" id="days-table">
+        <thead><tr><th>Day</th><th>Hours recorded</th><th>Evenly spaced</th><th>Readings judged</th><th>Trips with a bus reporting</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </details>
+  </section>
+
+  <section class="plank" id="when-plank" style="--i:3" aria-labelledby="when-title" hidden>
+    <h2 id="when-title"><span class="key"></span>When, and on which kind of route</h2>
+    <div class="figrow">
+      <figure class="figure">
+        <div class="controls compact">
+          <fieldset>
+            <legend>Show</legend>
+            <label><input type="radio" name="when" value="close" checked><span>Bunched</span></label>
+            <label><input type="radio" name="when" value="far"><span>Gapped</span></label>
+            <label><input type="radio" name="when" value="reporting"><span>Trips reporting</span></label>
+          </fieldset>
+        </div>
+        <table class="grid" id="when-grid"></table>
+        <figcaption><b>Figure 3.</b> <span id="when-caption"></span></figcaption>
+      </figure>
+      <figure class="figure">
+        <div id="tiers"></div>
+        <figcaption><b>Figure 4.</b> Frequent routes against the rest, over the last 28 days
+          recorded. On a frequent route nobody reads a timetable, so even spacing is the whole
+          of what a rider gets.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="plank" style="--i:4" aria-labelledby="routes-title">
+    <h2 id="routes-title"><span class="key"></span>By route and direction</h2>
+
+    <div class="controls">
+      <fieldset>
+        <legend>Over</legend>
+        <label><input type="radio" name="window" value="last7"><span>7 days</span></label>
+        <label><input type="radio" name="window" value="last28" checked><span>28 days</span></label>
+      </fieldset>
+      <fieldset>
+        <legend>Part of the day</legend>
+        <label><input type="radio" name="period" value="all" checked><span>All day</span></label>
+        <label><input type="radio" name="period" value="am"><span>6&ndash;9 AM</span></label>
+        <label><input type="radio" name="period" value="midday"><span>9&ndash;3</span></label>
+        <label><input type="radio" name="period" value="pm"><span>3&ndash;7 PM</span></label>
+        <label><input type="radio" name="period" value="evening"><span>Evening</span></label>
+        <label><input type="radio" name="period" value="night"><span>Night</span></label>
+      </fieldset>
+      <fieldset>
+        <legend>Routes</legend>
+        <label><input type="radio" name="tier" value="all" checked><span>All</span></label>
+        <label><input type="radio" name="tier" value="frequent"><span>Frequent only</span></label>
+      </fieldset>
+      <fieldset>
+        <legend>Listed by</legend>
+        <label><input type="radio" name="sort" value="bunched" checked><span>Most bunched</span></label>
+        <label><input type="radio" name="sort" value="gapped"><span>Most gapped</span></label>
+        <label><input type="radio" name="sort" value="even"><span>Most even</span></label>
+        <label><input type="radio" name="sort" value="reported"><span>Least reported</span></label>
+        <label><input type="radio" name="sort" value="route"><span>Route number</span></label>
+      </fieldset>
+    </div>
+
+    <ul class="keyline" aria-label="Key">
+      <li><i class="glyph severe-bunching"></i>Running together</li>
+      <li><i class="glyph bunching"></i>Bunched</li>
+      <li><i class="glyph on-schedule"></i>Evenly spaced</li>
+      <li><i class="glyph gapping"></i>Spread out</li>
+      <li><i class="glyph severe-gapping"></i>Long gap</li>
+    </ul>
+
+    <div class="ledger" id="ledger" role="table" aria-label="Spacing by route and direction">
+      <div class="ledger-head" role="row">
+        <span role="columnheader">Route</span>
+        <span role="columnheader">Toward</span>
+        <span role="columnheader">Share of judged time in each state</span>
+        <span role="columnheader" class="num">Bunched</span>
+        <span role="columnheader" class="num">Even</span>
+        <span role="columnheader" class="num">Gapped</span>
+        <span role="columnheader" class="num">Reporting</span>
+        <span role="columnheader" class="num">Judged</span>
+      </div>
+      <div id="ledger-rows"></div>
+    </div>
+    <p class="foot-note" id="ledger-note"></p>
+  </section>
+
+  <section class="plank" style="--i:5" aria-labelledby="reading-title">
+    <h2 id="reading-title"><span class="key"></span>Reading this record</h2>
+    <ul class="limits">
+      <li><b>Every figure is a count of readings.</b> A copy of MARTA's live feed is kept every
+          two minutes and judged exactly as the live map judges it. &ldquo;Bunched 20%&rdquo;
+          means that in a fifth of the readings where the route could be judged, its closest pair
+          of buses was half the scheduled gap apart or less.</li>
+      <li><b>Shares are of judged time only.</b> A route is judged when it has two buses out in
+          the same direction and a timetable to compare them with. Time it could not be judged
+          is left out, not counted as fine.</li>
+      <li><b>A long gap may be a bus that is not reporting.</b> Figure 2 is the share of scheduled
+          trips that had a bus in the feed. A bus missing from the feed and a bus missing from the
+          road look the same here.</li>
+      <li><b>&ldquo;Reporting&rdquo; is the share of the timetable that showed up.</b> For every
+          reading, the trips the timetable had under way on a route are counted, and so are the
+          ones with a bus in the feed. It is the same idea as the &ldquo;service delivered&rdquo;
+          figure other agencies publish, with one difference: a bus that ran without reporting
+          counts here as missing.</li>
+      <li><b>&ldquo;Frequent&rdquo; comes from the timetable.</b> A direction is called frequent
+          when, averaged over the moments it was being judged, it was scheduled every 15 minutes
+          or better.</li>
+      <li><b>Short records mislead.</b> A direction judged for less than two hours is listed but
+          not ranked, and a few days of record say little about a route.</li>
+      <li><b>Raw copies are kept for three weeks</b>, so any figure from that period can be
+          checked or recomputed by someone else.</li>
+    </ul>
+    <p class="smallprint">
+      The same data as files: <a href="data/history.json">history.json</a>,
+      <a href="data/days/index.json">each day in full</a>, and
+      <a href="https://github.com/sramireddy2/marta-headway/blob/main/docs/API.md" rel="noopener">how to read them</a>.
+      Headway is an independent project and is not affiliated with or endorsed by MARTA.
+    </p>
+  </section>
+</main>
+
+<script type="module" src="record.js"></script>
+</body>
+</html>

@@ -203,9 +203,11 @@ describe('recorder', () => {
         const group = day.groups['X:0'];
         assert.equal(group.route, 'X');
         assert.equal(group.headsign, 'Northside');
-        assert.deepEqual(COUNTS.map(name => group[name]), [3, 3, 3, 0, 0, 0, 0],
-            'seen 3, measured 3, all three "running together"');
-        assert.deepEqual(group.periods.am, [3, 3, 3, 0, 0, 0, 0], '08:00 is in the morning peak');
+        // Four trips are under way in this direction in each copy at 08:00 and 08:02, three at
+        // 08:04; two of them have a bus reporting each time.
+        assert.deepEqual(COUNTS.map(name => group[name]), [3, 3, 3, 0, 0, 0, 0, 11, 6],
+            'seen 3, measured 3, all three "running together"; 11 trip-readings scheduled, 6 matched');
+        assert.deepEqual(group.periods.am, [3, 3, 3, 0, 0, 0, 0, 11, 6], '08:00 is in the morning peak');
         assert.equal(day.network.problems, 3);
         assert.equal(day.network.even, 0);
     });
@@ -235,7 +237,7 @@ describe('recorder', () => {
         const recorder = new Recorder(newTimetable());
         recorder.addHour(HOUR, [{ atSeconds: T0, bytes: encodeFeed(T0, [bus('101', 1010, 4000, T0 - 5)]) }]);
         const day = recorder.days.get('2026-07-15');
-        assert.deepEqual(COUNTS.map(name => day.groups['X:0'][name]), [1, 0, 0, 0, 0, 0, 0]);
+        assert.deepEqual(COUNTS.map(name => day.groups['X:0'][name]), [1, 0, 0, 0, 0, 0, 0, 4, 1]);
         assert.equal(day.network.measured, 0);
         assert.equal(day.network.even, 0);
     });
@@ -355,10 +357,25 @@ describe('record tools, end to end', () => {
         assert.equal(history.days[0].copies, 4);
         // Four trips each way are under way at 08:00 and 08:02, three each way at 08:04 and 08:06.
         assert.equal(history.days[0].scheduled, 8 + 8 + 6 + 6);
-        const [route] = history.routes;
-        assert.equal(route.group, 'X:0');
-        assert.deepEqual(route.last7, [4, 4, 4, 0, 0, 0, 0]);
-        assert.deepEqual(route.periods28.am, [4, 4, 4, 0, 0, 0, 0]);
+        const route = history.routes.find(r => r.group === 'X:0');
+        assert.equal(history.routes.length, 2);
+        assert.deepEqual(route.last7, [4, 4, 4, 0, 0, 0, 0, 14, 8]);
+        assert.deepEqual(route.periods28.am, [4, 4, 4, 0, 0, 0, 0, 14, 8]);
+        assert.deepEqual(route.dayTypes28.weekday, route.last28, '15 July 2026 is a Wednesday');
+        assert.deepEqual(route.dayTypes28.sunday, [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert.deepEqual(history.weeks, ['2026-07-13'], 'weeks are named by their Monday');
+        assert.deepEqual(route.weeks, [route.last28]);
+        assert.equal(route.headwayMinutes, 10);
+        assert.equal(route.frequent, true, 'every 10 minutes is a frequent route');
+        assert.equal(route.where28.reduce((a, b) => a + b, 0), 4, 'each bunched reading is placed on the route');
+        assert.deepEqual(history.network.tiers.frequent.slice(0, 3), [4, 4, 4]);
+        assert.deepEqual(history.network.when.am.weekday.slice(0, 3), [4, 4, 4]);
+
+        // The other direction had trips scheduled and no bus reporting at all. It is in the
+        // record, with nothing seen and nothing matched - not missing from it.
+        const silent = history.routes.find(r => r.group === 'X:1');
+        assert.deepEqual(silent.last28, [0, 0, 0, 0, 0, 0, 0, 14, 0]);
+        assert.equal(silent.frequent, false, 'never judged, so how often it runs was never sampled');
         assert.deepEqual(history.counts, COUNTS);
 
         run('tools/history/rollup.mjs', [join(dir, 'nothing-here'), out]);

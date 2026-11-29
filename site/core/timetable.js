@@ -166,7 +166,10 @@ export class Timetable {
      * yesterday's services too, for the trips that run past midnight.
      *
      * @param {{dateKey: string, previousDateKey: string, secondsOfDay: number}} clock agency-local
-     * @returns {{count: number, includes: (tripId: string) => boolean}}
+     * @returns {{count: number, includes: (tripId: string) => boolean,
+     *            byGroup: Map<string, {count: number, pattern: object}>}} byGroup says how many of
+     *          them belong to each route-and-direction, with one of that direction's patterns
+     *          for its name
      */
     tripsUnderWay(clock) {
         const today = this.activeOn(clock.dateKey);
@@ -174,22 +177,28 @@ export class Timetable {
         const now = clock.secondsOfDay;
         const late = now + DAY_SECONDS;
         const flags = new Uint8Array(this.tripPattern.length);
+        const byGroup = new Map();
         let count = 0;
         for (let i = 0; i < flags.length; i++) {
             const start = this.tripStart[i];
             if (start < 0) continue;
             const end = this.tripEnd[i];
-            const serviceId = this.patterns[this.tripPattern[i]].serviceId;
+            const pattern = this.patterns[this.tripPattern[i]];
+            const serviceId = pattern.serviceId;
             const runsToday = this.permissive || today.has(serviceId);
             if ((runsToday && start <= now && now <= end)
                 || (!this.permissive && yesterday.has(serviceId) && start <= late && late <= end)) {
                 flags[i] = 1;
                 count++;
+                const group = byGroup.get(pattern.group);
+                if (group) group.count++;
+                else byGroup.set(pattern.group, { count: 1, pattern });
             }
         }
         const index = this.tripIndex;
         return {
             count,
+            byGroup,
             includes(tripId) {
                 const i = tripId == null ? undefined : index.get(String(tripId));
                 return i !== undefined && flags[i] === 1;

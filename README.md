@@ -18,7 +18,7 @@ If a bus is scheduled every 10 minutes, you shouldn't wait 25 just to watch thre
 <br/>
 
 ![Live map](https://img.shields.io/badge/live_map-once_a_second-0ea5e9?style=flat-square)
-![Tests](https://img.shields.io/badge/tests-213_Java_+_96_JS-22c55e?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-213_Java_+_115_JS-22c55e?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-a855f7?style=flat-square)
 ![No API key](https://img.shields.io/badge/MARTA_feed-no_API_key-f59e0b?style=flat-square)
 
@@ -41,7 +41,7 @@ Each piece is there because a real constraint showed up, not because a tutorial 
 | **Stream** | ![Spark](https://img.shields.io/badge/Spark_4.1-E25A1C?style=flat-square&logo=apachespark&logoColor=white) | Snap GPS onto the route, measure gaps, classify bunching vs gapping. |
 | **API** | ![Spring](https://img.shields.io/badge/Spring_Boot_3.5-6DB33F?style=flat-square&logo=springboot&logoColor=white) REST + WebSocket | Turns a history of measurements into "what is true right now." |
 | **Map** | ![Leaflet](https://img.shields.io/badge/Leaflet_1.9-199900?style=flat-square&logo=leaflet&logoColor=white) vanilla JS | Three static files. No framework, no bundler. |
-| **Run / proof** | ![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white) ![JUnit](https://img.shields.io/badge/JUnit_5-25A162?style=flat-square&logo=junit5&logoColor=white) JMH | Kafka + Spark in Compose. 213 Java tests, 96 JavaScript, plus concurrency benchmarks. |
+| **Run / proof** | ![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white) ![JUnit](https://img.shields.io/badge/JUnit_5-25A162?style=flat-square&logo=junit5&logoColor=white) JMH | Kafka + Spark in Compose. 213 Java tests, 115 JavaScript, plus concurrency benchmarks. |
 
 ```
 MARTA live feed  →  Kafka (by route)  →  Spark (gaps)  →  Spring Boot  →  Leaflet map
@@ -139,7 +139,7 @@ It adds things a rider wants and a dispatcher does not: pick your route and see 
 ```bash
 .\mvnw.cmd -q -pl headway-gtfs compile exec:java "-Dexec.skip=false" "-Dexec.mainClass=dev.headway.gtfs.SiteDataExporter"
 npm run dev                       # http://localhost:8788/
-npm test                          # 96 tests of the browser-side maths, the relay and the record
+npm test                          # 115 tests of the browser-side maths, the relay and the record
 ```
 
 **Put it online:**
@@ -162,6 +162,10 @@ relay, every 2 min  →  raw copies (21 days)  →  history.yml: replay, count  
 ```
 
 To switch it on for your own copy: `npx wrangler kv namespace create HISTORY`, put the id it prints into [`worker/wrangler.toml`](worker/wrangler.toml), and deploy the relay again. Everything else runs by itself.
+
+The record has its own sheet on the site, [`record.html`](site/record.html). It shows, day by day, how much of the judged time was evenly spaced and how many scheduled trips had a bus reporting; when bunching happens (part of the day against weekday, Saturday, Sunday); frequent routes against the rest; and one line per route and direction, ranked, which opens to show where along the route the bunching was. It also writes out, in plain sentences, what the record supports saying - and only when both sides of a comparison have enough readings behind them. A direction judged for less than two hours is listed but not ranked.
+
+What is tracked follows what other cities publish: the share of scheduled service that showed up (New York's "service delivered", Chicago's ghost-bus trackers), bunching at a quarter of the scheduled gap (New York's bus report cards), and frequent routes on their own (15 minutes or better). The sums behind an average-wait figure, the measure London uses, are recorded but not shown yet: with part of the fleet not reporting, the gaps are too long by an unknown amount.
 
 **The data is open.** The record, each day in full, the raw copies and the timetable are plain files anyone can fetch, with no key: see [`docs/API.md`](docs/API.md). To help, or to tell us a number is wrong, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 

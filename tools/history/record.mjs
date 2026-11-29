@@ -12,13 +12,27 @@
  *   seen       copies in which that direction had at least one bus reporting
  *   measured   of those, copies in which it had a verdict (two buses out, and a timetable)
  *   together, bunched, even, spread, longGap   the verdict, one count each
+ *   scheduled  trips the timetable had under way in that direction, summed over the copies
+ *   matched    of those, the ones that had a bus reporting
  *
  * A copy is two minutes, so "bunched 90 times" reads as "bunched for about three hours". Shares
- * are always of MEASURED copies: a route that could not be judged was not "fine".
+ * of the verdicts are always of MEASURED copies: a route that could not be judged was not "fine".
+ * matched / scheduled is the share of the timetable that showed up in the feed - what New York's
+ * MTA publishes as "service delivered" and Chicago's volunteers track as ghost buses - and it is
+ * the number every "long gap" has to be read against, because a bus missing from the feed and a
+ * bus missing from the road look the same.
  *
- * Alongside, for the whole network: how many trips the timetable had under way, and how many of
- * those had a bus reporting. That second number is the one a "long gap" has to be read against,
- * because a bus missing from the feed and a bus missing from the road look the same.
+ * Three more things are kept per direction, for the analyses on the record page:
+ *
+ *   headway    the scheduled gap, in seconds, summed over the measured copies - so its average
+ *              says whether this is a frequent route, where spacing matters most
+ *   where      ten counts: which tenth of the route the closest pair was on, each time the
+ *              verdict was "together" or "bunched" - where on the street the bunching happens
+ *   wait       the sum of the gaps between consecutive buses, in seconds, and the sum of their
+ *              squares. From these comes the average wait of a rider who turns up at random
+ *              (sum of squares / twice the sum), the measure London and New York use. It is
+ *              recorded but not yet shown: with part of the fleet not reporting, the gaps are
+ *              too long by an unknown amount.
  *
  * No clock, no network, no files: copies in, plain objects out, so it runs under `node --test`.
  */
@@ -44,7 +58,10 @@ export const PERIODS = [
 ];
 
 /** Order of the numbers in a group's per-period array, and of the fields beside it. */
-export const COUNTS = ['seen', 'measured', 'together', 'bunched', 'even', 'spread', 'longGap'];
+export const COUNTS = ['seen', 'measured', 'together', 'bunched', 'even', 'spread', 'longGap', 'scheduled', 'matched'];
+
+/** How many stretches a route is cut into for "where does the bunching happen". */
+export const WHERE_BINS = 10;
 
 const FIELD_OF = {
     SEVERE_BUNCHING: 'together', BUNCHING: 'bunched', ON_SCHEDULE: 'even',
@@ -79,6 +96,17 @@ export function emptyDay(date) {
         network: zeros(NETWORK),
         periods: {},            // period -> the same fields as network
         groups: {}              // "121:0" -> counts, see COUNTS
+    };
+}
+
+function emptyGroup(route, direction, headsign) {
+    return {
+        route, direction, headsign: headsign || '',
+        ...zeros(COUNTS),
+        headway: 0,
+        wait: [0, 0],
+        where: new Array(WHERE_BINS).fill(0),
+        periods: {}
     };
 }
 
@@ -144,37 +172,66 @@ export class Recorder {
         const clock = agencyClock(headerMs);
         const period = periodOf(agencyClock(takenAtMs).secondsOfDay);
 
-        // How many buses should be out, and how many of those are in the feed.
+        const groupFor = (key, route, direction, headsign) => {
+            const group = day.groups[key] || (day.groups[key] = emptyGroup(route, direction, headsign));
+            if (headsign && !group.headsign) group.headsign = headsign;
+            return group;
+        };
+        const bump = (group, name, by = 1) => {
+            group[name] += by;
+            const inPeriod = group.periods[period] || (group.periods[period] = COUNTS.map(() => 0));
+            inPeriod[COUNTS.indexOf(name)] += by;
+        };
+
+        // ---- how many buses should be out, and how many of those are in the feed
         const underWay = this.timetable.tripsUnderWay(clock);
         const seenNow = zeros(NETWORK);
         seenNow.copies = 1;
         seenNow.scheduled = underWay.count;
+        for (const [key, { count, pattern }] of underWay.byGroup) {
+            // A direction with trips scheduled and no bus reporting at all still gets a line:
+            // that is exactly the direction a rider most needs the record to show.
+            bump(groupFor(key, pattern.route.shortName, pattern.directionId, pattern.headsign), 'scheduled', count);
+        }
         for (const bus of feed.vehicles) {
             if (bus.timestampMs < headerMs - FRESH_MS) continue;
             seenNow.reporting++;
-            if (!this.timetable.resolve(bus.tripId)) continue;
+            const pattern = this.timetable.resolve(bus.tripId);
+            if (!pattern) continue;
             seenNow.onTrip++;
-            if (underWay.includes(bus.tripId)) seenNow.matched++;
+            if (!underWay.includes(bus.tripId)) continue;
+            seenNow.matched++;
+            bump(groupFor(pattern.group, pattern.route.shortName, pattern.directionId, pattern.headsign), 'matched');
         }
 
+        // ---- the verdicts
         for (const route of snapshot.routes) {
-            const group = day.groups[route.headwayGroup] || (day.groups[route.headwayGroup] = {
-                route: route.routeShortName, direction: route.directionId, headsign: route.headsign || '',
-                ...zeros(COUNTS), periods: {}
-            });
+            const group = groupFor(route.headwayGroup, route.routeShortName, route.directionId, route.headsign);
             if (route.headsign) group.headsign = route.headsign;
-            const inPeriod = group.periods[period] || (group.periods[period] = COUNTS.map(() => 0));
 
             const field = route.vehicleCount >= 2 ? FIELD_OF[route.status] : undefined;
-            const bump = name => { group[name]++; inPeriod[COUNTS.indexOf(name)]++; };
-            bump('seen');
+            bump(group, 'seen');
             seenNow.directions++;
-            if (field) {
-                bump('measured');
-                bump(field);
-                seenNow.measured++;
-                if (field === 'even') seenNow.even++;
-                else seenNow.problems++;
+            if (!field) continue;
+
+            bump(group, 'measured');
+            bump(group, field);
+            seenNow.measured++;
+            if (field === 'even') seenNow.even++;
+            else seenNow.problems++;
+
+            // Whole seconds, so the record stays whole numbers that add up exactly.
+            group.headway += Math.round(route.scheduledHeadwaySeconds);
+            if (route.averageSpeedMps > 0) {
+                for (const gap of route.gapsMetres) {
+                    const seconds = Math.round(gap / route.averageSpeedMps);
+                    group.wait[0] += seconds;
+                    group.wait[1] += seconds * seconds;
+                }
+            }
+            if (field === 'together' || field === 'bunched') {
+                const fraction = this.whereAlong(snapshot, route);
+                if (fraction !== null) group.where[Math.min(WHERE_BINS - 1, Math.floor(fraction * WHERE_BINS))]++;
             }
         }
 
@@ -183,6 +240,19 @@ export class Recorder {
             day.network[name] += seenNow[name];
             inPeriod[name] += seenNow[name];
         }
+    }
+
+    /**
+     * How far along its own path the bus at the back of the closest pair is, from 0 at the first
+     * stop to 1 at the last. Null if that bus cannot be placed.
+     */
+    whereAlong(snapshot, route) {
+        const vehicleId = route.worstPairVehicles && route.worstPairVehicles[0];
+        const state = vehicleId && this.engine.vehicles.get(vehicleId);
+        if (!state || !state.pattern || !state.track.length) return null;
+        const length = state.pattern.shape.length;
+        if (!(length > 0)) return null;
+        return Math.max(0, Math.min(1, state.track[state.track.length - 1].distanceMetres / length));
     }
 }
 

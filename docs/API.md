@@ -13,6 +13,8 @@ Base addresses:
 This is an independent project and is not affiliated with or endorsed by MARTA. The underlying
 data is MARTA's public GTFS and GTFS-realtime feeds.
 
+The record can also be read as a page: <https://sramireddy2.github.io/marta-headway/record.html>.
+
 ## What is available
 
 | Address | What it is | How fresh |
@@ -47,12 +49,32 @@ For each route and direction:
 | `even` | A half to one and a half |
 | `spread` | One and a half to two and a half |
 | `longGap` | Two and a half times the scheduled gap or more |
+| `scheduled` | Trips the timetable had under way in that direction, summed over the copies |
+| `matched` | Of those, the ones that had a bus reporting |
 
 `together + bunched + even + spread + longGap = measured`. Shares should be taken **of
 `measured`**, not of `seen`: a direction that could not be judged was not "fine".
 
+`matched / scheduled` is the share of that direction's timetable that showed up in the feed. A
+direction with trips scheduled and no bus reporting at all is in the record, with `seen` of 0.
+
 Where a file gives these as an array, the order is the `counts` field of `history.json`:
-`seen, measured, together, bunched, even, spread, longGap`.
+`seen, measured, together, bunched, even, spread, longGap, scheduled, matched`.
+
+Each direction also carries, in the day files and (summed over 28 days) in `history.json`:
+
+| Field | Meaning |
+|---|---|
+| `headway` / `headwayMinutes` | The scheduled gap, summed over the measured copies in a day file; its average, in minutes, in `history.json` |
+| `frequent` | True when that average is 15 minutes or less |
+| `where` / `where28` | Ten counts: which tenth of the route the closest pair was on, each time the verdict was `together` or `bunched`. The first is nearest the first stop |
+| `wait` / `wait28` | Two sums over the gaps between consecutive buses, in seconds: the gaps, and their squares. The average wait of a rider arriving at random is the second divided by twice the first. Treat it with care: buses that do not report make the gaps too long |
+| `periods28` | The nine counts for each part of the day |
+| `dayTypes28` | The nine counts for `weekday`, `saturday` and `sunday` |
+| `weeks` | The nine counts for each week listed in the top-level `weeks` (each named by its Monday), up to eight |
+
+`history.json` also has a `network` section: `when` (part of the day, then kind of day, then the
+nine counts), `tiers` (`frequent` and `other`) and `weeks`.
 
 For the network as a whole, per day:
 
