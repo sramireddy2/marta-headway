@@ -45,15 +45,15 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
 
@@ -61,7 +61,7 @@ jobs:
       # several times a day. With the last copy restored, the exporter asks MARTA "has it changed
       # since?" and downloads nothing when the answer is no.
       - name: Restore the last timetable download
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: data/gtfs
           key: gtfs-${{ github.run_id }}
@@ -109,9 +109,9 @@ jobs:
       - name: Publish the record with the site
         run: node tools/history/rollup.mjs history-data site/data/history.json site/data/days
 
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@v6
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: site
 
@@ -126,4 +126,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
