@@ -34,7 +34,7 @@ On a frequent route nobody reads a timetable, so the gap between buses *is* the 
 | Part | What you get |
 | :--- | :--- |
 | **[Live map](https://sramireddy2.github.io/marta-headway/)** | Every bus reporting to MARTA's feed, coloured by how its route is spaced. Pick a route for a plain-language verdict per direction. Updates every 20 seconds. |
-| **[The record](https://sramireddy2.github.io/marta-headway/record.html)** | What the buses were doing on past days: evenly spaced time, bunching by time of day, frequent routes against the rest, and every route and direction ranked. |
+| **[The record](https://sramireddy2.github.io/marta-headway/record.html)** | What the buses were doing on past days: evenly spaced time, bunching by time of day, frequent routes against the rest, how many scheduled trips appeared in MARTA's feed, and every route and direction ranked. |
 | **[Open data](docs/API.md)** | The record, each day in full, raw copies of the feed and the timetable, as plain files. No key, no sign-up. |
 
 ## How it measures
@@ -76,6 +76,8 @@ flowchart TD
 
 The record is made by replaying the archived copies through the same engine the live map runs, so a figure on the record page and a colour on the map come from one piece of code: [`site/core/`](site/core/).
 
+It keeps itself up to date. The relay starts the record job every three hours, each run that adds to the record republishes the site, and the publish job counts any hours the record is behind before it deploys. Every day's file carries the version of the method that counted it, so a change to the method recounts the days the archive still covers instead of mixing old numbers with new.
+
 ## Quick start
 
 Node 22. Java 21 is needed once, to build the timetable from MARTA's published feed.
@@ -107,9 +109,15 @@ On Windows use `.\mvnw.cmd` in place of `./mvnw`.
 - **Gaps are distances.** Minutes shown assume buses move at timetable speed.
 - **Infrequent routes are rarely judged.** A verdict needs two buses out in the same direction and two scheduled trips within 45 minutes.
 - **Short records mislead.** A direction judged for less than two hours is listed but never ranked, and a finding is written only when both sides of the comparison have enough readings and enough days behind them.
-- **The way of counting has a version.** When it changes, days are counted again from the raw copies, which are kept for three weeks. Older days are published as they were and left out of the totals.
+- **Raw copies are kept for three weeks.** A day can be recounted with a better method only inside that window. Older days are published as they were and left out of the totals.
 
-The calculation is covered by tests that use invented buses whose right answer is arithmetic. What went wrong along the way, and what it taught, is in the [engineering notes](docs/NOTES.md).
+### How it is checked
+
+- **Tests.** 148 JavaScript and 213 Java tests. Those for the calculation use invented buses whose right answer is arithmetic.
+- **A recount from the raw copies.** The record's first two days were counted again from the archived feed by a separate script. Copies used and buses reporting matched exactly.
+- **What the recount changed.** It showed parked and finished buses being measured as if they were running: a third of "running together" readings had one in the deciding pair. With those left out, evenly spaced time went from 72% to 80%, and the two days were recounted before any figure was quoted.
+
+What went wrong along the way, and what it taught, is in the [engineering notes](docs/NOTES.md).
 
 ## The streaming pipeline
 
