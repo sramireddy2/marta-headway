@@ -95,7 +95,7 @@ function fakeArchive() {
 describe('relay archive', () => {
     const realFetch = globalThis.fetch;
     const realNow = Date.now;
-    let now, upstreamCalls, upstreamFails, edge, relay, archive, env;
+    let now, upstream, github, upstreamFails, edge, relay, archive, env;
 
     const waiting = [];
     const ctx = { waitUntil: promise => waiting.push(promise) };
@@ -104,15 +104,19 @@ describe('relay archive', () => {
         await Promise.all(waiting.splice(0));
         return response;
     };
-    const tick = at => relay.scheduled({ scheduledTime: at }, env, ctx);
+    /** One firing of the every-ten-minutes schedule, due at `at`. */
+    const tick = at => relay.scheduled({ cron: '*/10 * * * *', scheduledTime: at }, env, ctx);
+    const stored = key => decodeBundle(archive.store.get(key).value);
 
     beforeEach(async () => {
-        now = Date.parse('2026-07-15T12:02:07Z');
-        upstreamCalls = 0;
+        now = Date.parse('2026-07-15T12:10:07Z');
+        upstream = 0;
+        github = [];
         upstreamFails = false;
         edge = new Map();
         archive = fakeArchive();
-        env = { ALLOWED_ORIGINS: 'https://example.github.io', HISTORY: archive, ARCHIVE_RETRY_MS: 0 };
+        // No waiting between copies or between retries: the clock here is not the thing under test.
+        env = { ALLOWED_ORIGINS: 'https://example.github.io', HISTORY: archive, ARCHIVE_RETRY_MS: 0, ARCHIVE_EVERY_MS: 0 };
         Date.now = () => now;
         globalThis.caches = {
             default: {
@@ -120,10 +124,14 @@ describe('relay archive', () => {
                 put: async (request, response) => { edge.set(request.url, response); }
             }
         };
-        globalThis.fetch = async () => {
-            upstreamCalls++;
+        globalThis.fetch = async (url, options = {}) => {
+            if (String(url).startsWith('https://api.github.com/')) {
+                github.push({ url: String(url), options });
+                return new Response(null, { status: 204 });
+            }
+            upstream++;
             if (upstreamFails) return new Response('down', { status: 503 });
-            return new Response(new Uint8Array([7, 7, upstreamCalls]));
+            return new Response(new Uint8Array([7, 7, upstream]));
         };
         relay = (await import('../../worker/relay.js?history=' + Math.random())).default;
     });
@@ -134,28 +142,34 @@ describe('relay archive', () => {
         delete globalThis.caches;
     });
 
-    test('every tick files one untouched copy under the minute it was taken, to expire in three weeks', async () => {
-        await tick(now);
-        assert.equal(upstreamCalls, 1);
-        assert.deepEqual([...archive.store.keys()], ['vp/2026-07-15T12/02']);
-        const held = archive.store.get('vp/2026-07-15T12/02');
-        assert.deepEqual([...held.value], [7, 7, 1]);
-        assert.equal(held.options.expirationTtl, 21 * 86400);
+    test('a batch is five untouched copies two minutes apart, filed in ONE write, to expire in three weeks', async () => {
+        await tick(Date.parse('2026-07-15T12:10:00Z'));
+        assert.equal(upstream, 5);
+        assert.equal(archive.calls.put, 1, 'one write for five copies: this is what keeps it inside the free allowance');
+        assert.deepEqual([...archive.store.keys()], ['b/2026-07-15T12/10']);
+        assert.equal(archive.store.get('b/2026-07-15T12/10').options.expirationTtl, 21 * 86400);
+
+        const copies = stored('b/2026-07-15T12/10');
+        assert.deepEqual(copies.map(c => new Date(c.atSeconds * 1000).toISOString().slice(11, 16)),
+            ['12:10', '12:12', '12:14', '12:16', '12:18']);
+        assert.deepEqual(copies.map(c => [...c.bytes]), [[7, 7, 1], [7, 7, 2], [7, 7, 3], [7, 7, 4], [7, 7, 5]]);
     });
 
-    test('when MARTA does not answer it is asked twice more, and then the miss is noted, not a wrong copy', async () => {
-        upstreamFails = true;
-        await tick(now);
-        assert.equal(upstreamCalls, 3);
-        assert.deepEqual([...archive.store.keys()], ['miss/2026-07-15T12/02'], 'no copy; a note that there is none');
-        assert.match(new TextDecoder().decode(archive.store.get('miss/2026-07-15T12/02').value), /HTTP 503/);
+    test('a day of batches is 144 writes, against an allowance of 1,000', () => {
+        assert.equal(24 * 60 / 10, 144);
+    });
 
-        // The hour still comes back with the copies it does have, and says how many it lacks.
-        upstreamFails = false;
-        await tick(Date.parse('2026-07-15T12:04:00Z'));
+    test('when MARTA does not answer it is asked twice more, and the miss is filed as an empty entry', async () => {
+        upstreamFails = true;
+        await tick(Date.parse('2026-07-15T12:10:00Z'));
+        assert.equal(upstream, 15, 'three attempts for each of five copies');
+        const copies = stored('b/2026-07-15T12/10');
+        assert.equal(copies.length, 5, 'the times are kept, so the hole is explained');
+        assert.ok(copies.every(c => c.bytes.length === 0));
+
         const response = await get('/archive/' + HOUR);
-        assert.equal(response.headers.get('X-Headway-Copies'), '1');
-        assert.equal(response.headers.get('X-Headway-Missed'), '1');
+        assert.equal(response.headers.get('X-Headway-Copies'), '0');
+        assert.equal(response.headers.get('X-Headway-Missed'), '5');
     });
 
     test('one failed answer from MARTA does not cost a copy', async () => {
@@ -163,38 +177,40 @@ describe('relay archive', () => {
         globalThis.fetch = async () => (++calls === 1
             ? new Response('busy', { status: 503 })
             : new Response(new Uint8Array([5, 5, 5])));
-        await tick(now);
-        assert.equal(calls, 2);
-        assert.deepEqual([...archive.store.keys()], ['vp/2026-07-15T12/02']);
+        await tick(Date.parse('2026-07-15T12:10:00Z'));
+        assert.equal(calls, 6);
+        assert.ok(stored('b/2026-07-15T12/10').every(c => c.bytes.length === 3));
     });
 
     test('a relay with no archive attached keeps nothing and says so', async () => {
         env = { ALLOWED_ORIGINS: '*' };
         await tick(now);
-        assert.equal(upstreamCalls, 0);
+        assert.equal(upstream, 0);
         assert.equal((await get('/archive/' + HOUR)).status, 404);
         assert.equal((await get('/vehiclepositions.pb')).status, 200, 'the live map is unaffected');
     });
 
-    test('an hour comes back as one bundle, oldest copy first, each with its time', async () => {
-        await tick(Date.parse('2026-07-15T12:04:00Z'));
-        await tick(Date.parse('2026-07-15T12:02:00Z'));
+    test('an hour comes back as one bundle, oldest first, joining batches with copies filed the old way', async () => {
+        // Two copies from before batching, one to a key, as they were stored on the first day.
+        await archive.put('vp/2026-07-15T12/02', new Uint8Array([1]).buffer, {});
+        await archive.put('vp/2026-07-15T12/04', new Uint8Array([2]).buffer, {});
+        await tick(Date.parse('2026-07-15T12:10:00Z'));
         await tick(Date.parse('2026-07-15T13:00:00Z'));       // the next hour; must not be included
 
         const response = await get('/archive/' + HOUR);
         assert.equal(response.status, 200);
-        assert.equal(response.headers.get('X-Headway-Copies'), '2');
+        assert.equal(response.headers.get('X-Headway-Copies'), '7');
         const copies = decodeBundle(new Uint8Array(await response.arrayBuffer()));
-        assert.deepEqual(copies.map(c => new Date(c.atSeconds * 1000).toISOString()),
-            ['2026-07-15T12:02:00.000Z', '2026-07-15T12:04:00.000Z']);
-        assert.deepEqual([...copies[0].bytes], [7, 7, 2]);
+        assert.deepEqual(copies.map(c => new Date(c.atSeconds * 1000).toISOString().slice(11, 16)),
+            ['12:02', '12:04', '12:10', '12:12', '12:14', '12:16', '12:18']);
+        assert.deepEqual([...copies[0].bytes], [1]);
     });
 
     test('an hour still in progress is not cached; one that is over is, and is not read twice', async () => {
-        await tick(now);
+        await tick(Date.parse('2026-07-15T12:10:00Z'));
         assert.equal((await get('/archive/' + HOUR)).headers.get('Cache-Control'), 'no-store');
         await get('/archive/' + HOUR);
-        const perRequest = archive.calls.list / 2;        // one listing for copies, one for misses
+        const perRequest = archive.calls.list / 2;        // one listing for batches, one for old copies
         assert.equal(perRequest, 2, 'asked the archive both times');
 
         now = Date.parse('2026-07-15T14:30:00Z');
@@ -212,6 +228,52 @@ describe('relay archive', () => {
             assert.ok(response.status === 404 || path.includes('?'), path + ' -> ' + response.status);
         }
         assert.equal((await get('/archive')).headers.get('Content-Type'), 'application/json');
+    });
+
+    test('hours nothing can be kept for are refused without spending a listing of the archive', async () => {
+        for (const hour of ['2026-06-01T12', '2019-01-01T00', '2026-07-16T12', '2031-01-01T00']) {
+            assert.equal((await get('/archive/' + hour)).status, 404, hour);
+        }
+        assert.equal(archive.calls.list, 0);
+    });
+});
+
+describe('relay starting the record run', () => {
+    const realFetch = globalThis.fetch;
+    let calls, relay;
+    const fire = env => relay.scheduled({ cron: '41 */3 * * *', scheduledTime: Date.parse('2026-07-15T12:41:00Z') }, env, {});
+
+    beforeEach(async () => {
+        calls = [];
+        globalThis.fetch = async (url, options = {}) => {
+            calls.push({ url: String(url), options });
+            return new Response(null, { status: 204 });
+        };
+        relay = (await import('../../worker/relay.js?dispatch=' + Math.random())).default;
+    });
+    afterEach(() => { globalThis.fetch = realFetch; });
+
+    test('asks GitHub to run the history workflow on main, and takes no copy of the feed', async () => {
+        await fire({ GITHUB_TOKEN: 'test-token', GITHUB_REPO: 'someone/some-repo', HISTORY: fakeArchive() });
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].url, 'https://api.github.com/repos/someone/some-repo/actions/workflows/history.yml/dispatches');
+        assert.equal(calls[0].options.method, 'POST');
+        assert.equal(calls[0].options.headers.Authorization, 'Bearer test-token');
+        assert.deepEqual(JSON.parse(calls[0].options.body), { ref: 'main' });
+    });
+
+    test('with no token, or a repository name that is not one, it asks nobody', async () => {
+        await fire({ GITHUB_REPO: 'someone/some-repo' });
+        await fire({ GITHUB_TOKEN: 'test-token' });
+        await fire({ GITHUB_TOKEN: 'test-token', GITHUB_REPO: 'someone/some-repo/../../orgs/other' });
+        await fire({ GITHUB_TOKEN: 'test-token', GITHUB_REPO: 'https://evil.example/x' });
+        assert.equal(calls.length, 0);
+    });
+
+    test('a refusal from GitHub is reported, without the token in the message', async () => {
+        globalThis.fetch = async () => new Response('Bad credentials', { status: 401 });
+        await assert.rejects(fire({ GITHUB_TOKEN: 'test-token', GITHUB_REPO: 'someone/some-repo' }),
+            error => /HTTP 401/.test(error.message) && !error.message.includes('test-token'));
     });
 });
 
@@ -273,10 +335,11 @@ describe('recorder', () => {
             good,
             { atSeconds: T0 + 120, bytes: good.bytes },                               // same reading again
             { atSeconds: T0 + 1800, bytes: encodeFeed(T0 + 300, [bus('101', 1010, 4000, T0 + 295)]) },  // 25 min old
-            { atSeconds: T0 + 1920, bytes: new Uint8Array([255, 255, 255]) }
+            { atSeconds: T0 + 1920, bytes: new Uint8Array([255, 255, 255]) },
+            { atSeconds: T0 + 2040, bytes: new Uint8Array(0) }                        // MARTA did not answer
         ]);
         const day = recorder.days.get('2026-07-15');
-        assert.deepEqual(day.skipped, { repeats: 1, stale: 1, unreadable: 1 });
+        assert.deepEqual(day.skipped, { repeats: 1, stale: 1, unreadable: 1, missed: 1 });
         assert.equal(day.network.copies, 1);
     });
 

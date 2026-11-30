@@ -16,12 +16,14 @@
  * vehicle feed, exactly as MARTA sent it, so that what the buses were doing last Tuesday can be
  * worked out later. That part is off unless a KV namespace is bound as HISTORY.
  *
- * It holds no secrets, stores nothing about who asked, and sets no cookies.
+ * It stores nothing about who asked and sets no cookies. The one secret it may hold is a token
+ * that lets it ask GitHub to bring the record up to date (see startRecordRun); the map and the
+ * archive work without it.
  *
  * Deploy:   cd worker && npx wrangler deploy
  */
 
-import { encodeBundle } from './bundle.js';
+import { encodeBundle, decodeBundle } from './bundle.js';
 
 const UPSTREAM = {
     '/vehiclepositions.pb': 'https://gtfs-rt.itsmarta.com/TMGTFSRealTimeWebService/vehicle/vehiclepositions.pb',
@@ -47,12 +49,27 @@ const ARCHIVED_PATH = '/vehiclepositions.pb';
  */
 const ARCHIVE_DAYS = 21;
 
+/**
+ * Copies are taken two minutes apart and stored five at a time.
+ *
+ * The free plan allows 1,000 writes to the archive a day. One write per copy was 720 of them,
+ * which works but sets off Cloudflare's "you have used half your allowance" warning every
+ * afternoon and leaves little room for anything else. Five copies to a write is 144. The copies
+ * are exactly as often as before; only the filing changed. The cost is that if a ten-minute batch
+ * is cut short, all five copies in it are lost, not one.
+ *
+ * Waiting between copies costs nothing: the limit on a free Worker is 10 ms of processor time,
+ * and a scheduled run may wait on the clock for up to 15 minutes.
+ */
+const BATCH_COPIES = 5;
+const COPY_EVERY_MS = 2 * 60_000;
+
 /** How many times a scheduled copy asks MARTA before giving up, and how long it waits between. */
 const ARCHIVE_ATTEMPTS = 3;
 const ARCHIVE_RETRY_MS = 5000;
 
-/** A note that a copy could not be taken is only of use while the hole is being looked into. */
-const MISS_DAYS = 7;
+/** The schedule, in wrangler.toml, on which the relay asks GitHub to bring the record up to date. */
+const RECORD_CRON = '41 */3 * * *';
 
 const USER_AGENT = 'headway-relay/1 (public transit bunching map; caches 15s)';
 
@@ -134,43 +151,86 @@ export default {
         }
     },
 
-    /*
-     * The archive, written. Runs on the schedule in wrangler.toml - every two minutes.
-     *
-     * It stores what MARTA sent and does nothing else to it. Working out gaps here would mean
-     * loading the timetable into a Worker that is allowed 10 milliseconds of processor time, and
-     * would bake today's method into the record. Kept raw, last week can be recomputed with next
-     * week's better method.
-     *
-     * MARTA's server does not always answer: on the first night about one copy in six was
-     * missing. So a failed fetch is tried twice more, a few seconds apart. If all three fail,
-     * nothing is stored under that minute - a two-minute hole in the record is honest; a stale
-     * copy filed under the wrong time is not - but the failure itself is noted, so that a hole
-     * can be told apart from the schedule not having fired at all.
-     */
+    /* Two schedules in wrangler.toml arrive here; which one fired is in event.cron. */
     async scheduled(event, env, ctx) {
-        if (!env || !env.HISTORY) return;
-        const at = event.scheduledTime || Date.now();
-        const pause = env.ARCHIVE_RETRY_MS === undefined ? ARCHIVE_RETRY_MS : Number(env.ARCHIVE_RETRY_MS);
-
-        let entry = null;
-        let failure = null;
-        for (let attempt = 0; attempt < ARCHIVE_ATTEMPTS && !entry; attempt++) {
-            if (attempt && pause > 0) await new Promise(resolve => setTimeout(resolve, pause));
-            try {
-                entry = await fetchUpstream(ARCHIVED_PATH, Date.now());
-            } catch (error) {
-                failure = error;
-            }
-        }
-        if (!entry) {
-            await env.HISTORY.put(sampleKey(at, 'miss'), String((failure && failure.message) || failure).slice(0, 200),
-                { expirationTtl: MISS_DAYS * 86400 });
-            return;
-        }
-        await env.HISTORY.put(sampleKey(at), entry.body, { expirationTtl: ARCHIVE_DAYS * 86400 });
+        if (event.cron === RECORD_CRON) return startRecordRun(env);
+        return archiveBatch(event, env);
     }
 };
+
+/*
+ * The archive, written. Runs every ten minutes and takes five copies, two minutes apart.
+ *
+ * It stores what MARTA sent and does nothing else to it. Working out gaps here would mean
+ * loading the timetable into a Worker that is allowed 10 milliseconds of processor time, and
+ * would bake today's method into the record. Kept raw, last week can be recomputed with next
+ * week's better method.
+ *
+ * MARTA's server does not always answer: on the first night about one copy in six was missing.
+ * So a failed fetch is tried twice more, a few seconds apart. If all three fail, that copy is
+ * filed as an empty entry with its time - a hole in the record is honest; a stale copy filed
+ * under the wrong time is not - so that whoever reads the hour can tell "MARTA did not answer"
+ * from "the schedule never fired".
+ */
+async function archiveBatch(event, env) {
+    if (!env || !env.HISTORY) return;
+    const setting = (value, fallback) => value === undefined ? fallback : Number(value);
+    const pause = setting(env.ARCHIVE_RETRY_MS, ARCHIVE_RETRY_MS);
+    const every = setting(env.ARCHIVE_EVERY_MS, COPY_EVERY_MS);
+    const sleep = ms => ms > 0 ? new Promise(resolve => setTimeout(resolve, ms)) : null;
+
+    // Named for when the batch was due, so the minutes in an hour are always 00, 02 ... 58.
+    const due = event.scheduledTime || Date.now();
+    const began = Date.now();
+    const copies = [];
+    for (let i = 0; i < BATCH_COPIES; i++) {
+        await sleep(began + i * every - Date.now());
+
+        let entry = null;
+        for (let attempt = 0; attempt < ARCHIVE_ATTEMPTS && !entry; attempt++) {
+            if (attempt) await sleep(pause);
+            try {
+                entry = await fetchUpstream(ARCHIVED_PATH, Date.now());
+            } catch {
+                // tried again, then filed as a miss
+            }
+        }
+        copies.push({
+            atSeconds: Math.floor((due + i * COPY_EVERY_MS) / 1000),
+            bytes: entry ? new Uint8Array(entry.body) : new Uint8Array(0)
+        });
+    }
+    await env.HISTORY.put(batchKey(due), encodeBundle(copies), { expirationTtl: ARCHIVE_DAYS * 86400 });
+}
+
+/*
+ * Asks GitHub to run the workflow that turns the archive into the daily record.
+ *
+ * GitHub can run a workflow on a schedule by itself, and history.yml asks it to. In this
+ * repository's first day it did not do so once. This relay's own schedule has not missed, so it
+ * does the asking. It needs a token that can start workflows in the one repository, stored as a
+ * secret (see wrangler.toml); without one this does nothing, and the record waits for GitHub.
+ *
+ * Asking twice is harmless: a run with nothing new to count changes nothing.
+ */
+async function startRecordRun(env) {
+    if (!env || !env.GITHUB_TOKEN || !/^[\w.-]+\/[\w.-]+$/.test(env.GITHUB_REPO || '')) return;
+    const workflow = /^[\w.-]+\.ya?ml$/.test(env.GITHUB_WORKFLOW || '') ? env.GITHUB_WORKFLOW : 'history.yml';
+    const response = await fetch(
+        'https://api.github.com/repos/' + env.GITHUB_REPO + '/actions/workflows/' + workflow + '/dispatches', {
+            method: 'POST',
+            headers: {
+                Authorization: 'Bearer ' + env.GITHUB_TOKEN,
+                Accept: 'application/vnd.github+json',
+                'X-GitHub-Api-Version': '2022-11-28',
+                'Content-Type': 'application/json',
+                'User-Agent': USER_AGENT
+            },
+            body: JSON.stringify({ ref: 'main' })
+        });
+    // Thrown so that the failure shows in the Worker's log; the token is not part of the message.
+    if (!response.ok) throw new Error('GitHub would not start the record run: HTTP ' + response.status);
+}
 
 /** One request to MARTA. Whoever is looking at the map gets the benefit of it too. */
 async function fetchUpstream(path, now) {
@@ -200,10 +260,15 @@ function respond(entry, cors, source) {
 
 // ------------------------------------------------------------------------ the archive, read
 
-/** "vp/2026-11-29T15/02" for a copy taken at 15:02 UTC. Sorts by time; lists by hour. */
-function sampleKey(epochMs, kind = 'vp') {
-    const iso = new Date(epochMs).toISOString();        // 2026-11-29T15:02:07.000Z
-    return kind + '/' + iso.slice(0, 13) + '/' + iso.slice(14, 16);
+/**
+ * "b/2026-11-29T15/10" for the batch that was due at 15:10 UTC. Sorts by time; lists by hour.
+ *
+ * Copies taken before batching were filed one to a key, as "vp/2026-11-29T15/02". Those are
+ * still read for as long as they are kept.
+ */
+function batchKey(epochMs) {
+    const iso = new Date(epochMs).toISOString();        // 2026-11-29T15:10:07.000Z
+    return 'b/' + iso.slice(0, 13) + '/' + iso.slice(14, 16);
 }
 
 /*
@@ -225,7 +290,8 @@ async function archive(pathname, env, ctx, cors) {
     }
     if (pathname === '/archive' || pathname === '/archive/') {
         return new Response(JSON.stringify({
-            feed: ARCHIVED_PATH, everyMinutes: 2, keptDays: ARCHIVE_DAYS, hours: '/archive/YYYY-MM-DDTHH (UTC)'
+            feed: ARCHIVED_PATH, everyMinutes: COPY_EVERY_MS / 60_000, keptDays: ARCHIVE_DAYS,
+            hours: '/archive/YYYY-MM-DDTHH (UTC)'
         }) + '\n', { headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
     }
 
@@ -236,39 +302,53 @@ async function archive(pathname, env, ctx, cors) {
     }
     const hour = match[1];
 
-    // Five minutes' grace after the hour ends, in case the last copy is still being written.
-    const finished = Date.now() > hourStart + 65 * 60 * 1000;
+    // Nothing is kept from before the retention period or from the future, so those are
+    // answered without spending one of the day's limited listings of the archive.
+    const now = Date.now();
+    if (hourStart > now || hourStart < now - (ARCHIVE_DAYS + 1) * 86_400_000) {
+        return new Response('Nothing is kept for that hour.\n', { status: 404, headers: text });
+    }
+
+    // Ten minutes' grace after the hour ends, while its last batch is still being written.
+    const finished = now > hourStart + 70 * 60 * 1000;
     const cacheKey = new Request('https://relay.headway.invalid/archive/' + hour);
     if (finished) {
         const cached = await caches.default.match(cacheKey);
         if (cached) return withHeaders(cached, cors);
     }
 
-    const prefix = 'vp/' + hour + '/';
-    const listed = await env.HISTORY.list({ prefix });
-    const names = listed.keys.map(k => k.name).sort();
-    if (!names.length) {
+    // Batches of five, and - for hours from before batching - copies filed one to a key.
+    const [batches, singles] = await Promise.all([
+        env.HISTORY.list({ prefix: 'b/' + hour + '/' }),
+        env.HISTORY.list({ prefix: 'vp/' + hour + '/' })
+    ]);
+    if (!batches.keys.length && !singles.keys.length) {
         return new Response('Nothing was recorded in that hour.\n', { status: 404, headers: text });
     }
 
     const copies = [];
-    for (const name of names) {
+    for (const { name } of batches.keys) {
+        const body = await env.HISTORY.get(name, 'arrayBuffer');
+        if (body) copies.push(...decodeBundle(new Uint8Array(body)));
+    }
+    for (const { name } of singles.keys) {
         const body = await env.HISTORY.get(name, 'arrayBuffer');
         if (!body) continue;        // expired between the list and the read
-        const minute = Number(name.slice(prefix.length));
+        const minute = Number(name.slice(name.lastIndexOf('/') + 1));
         copies.push({ atSeconds: Math.floor(hourStart / 1000) + minute * 60, bytes: new Uint8Array(body) });
     }
+    copies.sort((a, b) => a.atSeconds - b.atSeconds);
 
-    // How many copies in this hour could not be taken because MARTA did not answer.
-    const missed = await env.HISTORY.list({ prefix: 'miss/' + hour + '/' });
+    // An empty entry is a copy that could not be taken because MARTA did not answer.
+    const missed = copies.filter(copy => !copy.bytes.length).length;
 
     const response = new Response(encodeBundle(copies), {
         headers: {
             'Content-Type': 'application/octet-stream',
             'Cache-Control': finished ? 'public, max-age=86400' : 'no-store',
             'Access-Control-Expose-Headers': 'X-Headway-Copies, X-Headway-Missed',
-            'X-Headway-Copies': String(copies.length),
-            'X-Headway-Missed': String(missed.keys.length)
+            'X-Headway-Copies': String(copies.length - missed),
+            'X-Headway-Missed': String(missed)
         }
     });
     if (finished) ctx.waitUntil(caches.default.put(cacheKey, response.clone()));

@@ -19,11 +19,24 @@ workers_dev = true
 # This is the origin only - scheme and host - not the full address of the page.
 ALLOWED_ORIGINS = "https://sramireddy2.github.io"
 
+# The repository whose "Record history" workflow turns the copies into the daily record.
+#
+# GitHub is meant to run that workflow on a schedule by itself and, in this repository's first
+# day, did not do so once. So the relay asks for it, every three hours. To let it, make a
+# fine-grained personal access token on GitHub limited to this one repository with the
+# "Actions: read and write" permission, and store it as a secret - never in this file:
+#
+#   npx wrangler secret put GITHUB_TOKEN
+#
+# Without the secret the relay asks nobody and the record waits for GitHub's own schedule.
+GITHUB_REPO = "sramireddy2/marta-headway"
+
 # ---------------------------------------------------------------------------- the record
 #
-# Every two minutes the relay keeps a raw copy of the vehicle feed, so that past days can be
-# worked out later (tools/history, .github/workflows/history.yml). 720 copies a day, inside the
-# free plan's 1,000 writes; each is deleted automatically after three weeks.
+# The relay keeps a raw copy of the vehicle feed every two minutes, so that past days can be
+# worked out later (tools/history, .github/workflows/history.yml). It files them five at a time:
+# 720 copies a day in 144 writes, against the free plan's 1,000. Each batch is deleted
+# automatically after three weeks.
 #
 # The copies need somewhere to live. One time only:
 #
@@ -34,8 +47,10 @@ ALLOWED_ORIGINS = "https://sramireddy2.github.io"
 # kv_namespaces block is removed the schedule still fires but keeps nothing, and the live map is
 # unaffected either way.
 
+# Two schedules. The first takes the copies: it fires every ten minutes and takes five, two
+# minutes apart. The second asks GitHub to bring the record up to date - see below.
 [triggers]
-crons = ["*/2 * * * *"]
+crons = ["*/10 * * * *", "41 */3 * * *"]
 
 [[kv_namespaces]]
 binding = "HISTORY"

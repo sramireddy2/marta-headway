@@ -11,7 +11,7 @@
 
 [![Publish site](https://github.com/sramireddy2/marta-headway/actions/workflows/site.yml/badge.svg)](https://github.com/sramireddy2/marta-headway/actions/workflows/site.yml)
 [![Record history](https://github.com/sramireddy2/marta-headway/actions/workflows/history.yml/badge.svg)](https://github.com/sramireddy2/marta-headway/actions/workflows/history.yml)
-![Tests](https://img.shields.io/badge/tests-213_Java_%2B_116_JavaScript-14233f?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-213_Java_%2B_121_JavaScript-14233f?style=flat-square)
 [![Data](https://img.shields.io/badge/data-open%2C_no_key-178f63?style=flat-square)](docs/API.md)
 [![License](https://img.shields.io/badge/license-MIT-d8381c?style=flat-square)](LICENSE)
 
@@ -65,7 +65,7 @@ flowchart TD
 
     relay -- "every 20 s" --> browser["Your browser: snap, measure, classify"]
     relay -- "copy every 2 min" --> archive[("Archive, kept 21 days")]
-    archive --> replay["GitHub Actions: replay and count, every 6 h"]
+    archive --> replay["GitHub Actions: replay and count, every 3 h"]
     replay --> history["history branch: one file per day"]
     history --> build
     build --> pages["GitHub Pages"]
@@ -83,7 +83,7 @@ Node 22. Java 21 is needed once, to build the timetable from MARTA's published f
 ```bash
 ./mvnw -q -pl headway-gtfs compile exec:java "-Dexec.skip=false" "-Dexec.mainClass=dev.headway.gtfs.SiteDataExporter"
 npm run dev        # http://localhost:8788/ against MARTA's live feed
-npm test           # 116 tests: the calculation, the relay and the record
+npm test           # 121 tests: the calculation, the relay and the record
 ```
 
 On Windows use `.\mvnw.cmd` in place of `./mvnw`.
@@ -96,7 +96,7 @@ On Windows use `.\mvnw.cmd` in place of `./mvnw`.
 1. **Relay.** `cd worker`, then `npx wrangler login` and `npx wrangler deploy` on a free Cloudflare account. It prints the relay's address.
 2. **Point the site at it.** Put that address plus `/vehiclepositions.pb` into `FEED_URL` in [`site/config.js`](site/config.js), and your Pages origin into `ALLOWED_ORIGINS` in [`worker/wrangler.toml`](worker/wrangler.toml).
 3. **Publish.** In the repository's Settings → Pages, set the source to GitHub Actions, then push. [`site.yml`](.github/workflows/site.yml) tests, builds the timetable and publishes, and rebuilds daily.
-4. **Record.** `npx wrangler kv namespace create HISTORY`, put the id it prints into `worker/wrangler.toml`, and deploy the relay again. [`history.yml`](.github/workflows/history.yml) does the rest.
+4. **Record.** `npx wrangler kv namespace create HISTORY`, put the id it prints into `worker/wrangler.toml`, and deploy the relay again. [`history.yml`](.github/workflows/history.yml) does the rest. If GitHub's scheduler does not start that workflow for you, give the relay a token so it can: see `GITHUB_REPO` in `worker/wrangler.toml`.
 
 </details>
 

@@ -92,7 +92,7 @@ export function emptyDay(date) {
         date,
         minutesPerCopy: MINUTES_PER_COPY,
         hours: [],              // the UTC hours already folded in, so none is counted twice
-        skipped: { repeats: 0, stale: 0, unreadable: 0 },
+        skipped: { repeats: 0, stale: 0, unreadable: 0, missed: 0 },
         network: zeros(NETWORK),
         periods: {},            // period -> the same fields as network
         groups: {}              // "121:0" -> counts, see COUNTS
@@ -150,6 +150,11 @@ export class Recorder {
     }
 
     addCopy(day, takenAtMs, bytes) {
+        if (!bytes.length) {
+            // The relay files an empty entry when MARTA did not answer three times running.
+            day.skipped.missed = (day.skipped.missed || 0) + 1;
+            return;
+        }
         let feed;
         try {
             feed = decodeVehiclePositions(bytes);

@@ -10,11 +10,13 @@
 #
 # It needs no secrets: the archive is MARTA's public data, read over plain https.
 #
-# If a run fails or GitHub skips one, nothing is lost - the relay keeps its copies for three
-# weeks, and the next run starts from where the record stops. GitHub does skip them: the very
-# first scheduled run never fired. So this runs more often than the record needs, and each run
-# that adds something asks for the site to be published, instead of leaving that to a second
-# schedule that might be skipped too.
+# If a run fails or is skipped, nothing is lost - the relay keeps its copies for three weeks,
+# and the next run starts from where the record stops.
+#
+# Who starts it: the schedule below, and the relay. GitHub's scheduler did not fire once in this
+# repository's first day, so the relay also asks for this workflow every three hours (see
+# GITHUB_REPO in worker/wrangler.toml). Two starts for the same hours are harmless. Each run that
+# adds something asks for the site to be published, instead of leaving that to a second schedule.
 
 name: Record history
 
