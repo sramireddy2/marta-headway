@@ -5,7 +5,8 @@
 # can load (see SiteDataExporter). That data is not committed - it is regenerated here, so the
 # site is never showing buses against a timetable MARTA has since replaced.
 #
-# Runs on every push that touches the site, and once a day to pick up timetable changes.
+# Runs on every push that touches the site, once a day to pick up timetable changes, and
+# whenever history.yml has added to the record.
 # If MARTA's download or any test fails, nothing is published and the previous site stays up.
 #
 # One-time setup: repository Settings -> Pages -> Source: "GitHub Actions".
@@ -55,6 +56,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+
+      # MARTA's timetable zip is 18 MB and changes every few weeks, and this workflow now runs
+      # several times a day. With the last copy restored, the exporter asks MARTA "has it changed
+      # since?" and downloads nothing when the answer is no.
+      - name: Restore the last timetable download
+        uses: actions/cache@v4
+        with:
+          path: data/gtfs
+          key: gtfs-${{ github.run_id }}
+          restore-keys: gtfs-
 
       # The browser-side maths: decoder, projection, timetable lookup, gaps, alerts.
       - name: Test the site's JavaScript

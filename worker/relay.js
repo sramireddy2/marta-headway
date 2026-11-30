@@ -47,6 +47,13 @@ const ARCHIVED_PATH = '/vehiclepositions.pb';
  */
 const ARCHIVE_DAYS = 21;
 
+/** How many times a scheduled copy asks MARTA before giving up, and how long it waits between. */
+const ARCHIVE_ATTEMPTS = 3;
+const ARCHIVE_RETRY_MS = 5000;
+
+/** A note that a copy could not be taken is only of use while the hole is being looked into. */
+const MISS_DAYS = 7;
+
 const USER_AGENT = 'headway-relay/1 (public transit bunching map; caches 15s)';
 
 /*
@@ -135,13 +142,32 @@ export default {
      * would bake today's method into the record. Kept raw, last week can be recomputed with next
      * week's better method.
      *
-     * A failed fetch stores nothing. A two-minute hole in the record is honest; a stale copy
-     * filed under the wrong time is not.
+     * MARTA's server does not always answer: on the first night about one copy in six was
+     * missing. So a failed fetch is tried twice more, a few seconds apart. If all three fail,
+     * nothing is stored under that minute - a two-minute hole in the record is honest; a stale
+     * copy filed under the wrong time is not - but the failure itself is noted, so that a hole
+     * can be told apart from the schedule not having fired at all.
      */
     async scheduled(event, env, ctx) {
         if (!env || !env.HISTORY) return;
         const at = event.scheduledTime || Date.now();
-        const entry = await fetchUpstream(ARCHIVED_PATH, Date.now());
+        const pause = env.ARCHIVE_RETRY_MS === undefined ? ARCHIVE_RETRY_MS : Number(env.ARCHIVE_RETRY_MS);
+
+        let entry = null;
+        let failure = null;
+        for (let attempt = 0; attempt < ARCHIVE_ATTEMPTS && !entry; attempt++) {
+            if (attempt && pause > 0) await new Promise(resolve => setTimeout(resolve, pause));
+            try {
+                entry = await fetchUpstream(ARCHIVED_PATH, Date.now());
+            } catch (error) {
+                failure = error;
+            }
+        }
+        if (!entry) {
+            await env.HISTORY.put(sampleKey(at, 'miss'), String((failure && failure.message) || failure).slice(0, 200),
+                { expirationTtl: MISS_DAYS * 86400 });
+            return;
+        }
         await env.HISTORY.put(sampleKey(at), entry.body, { expirationTtl: ARCHIVE_DAYS * 86400 });
     }
 };
@@ -175,9 +201,9 @@ function respond(entry, cors, source) {
 // ------------------------------------------------------------------------ the archive, read
 
 /** "vp/2026-11-29T15/02" for a copy taken at 15:02 UTC. Sorts by time; lists by hour. */
-function sampleKey(epochMs) {
+function sampleKey(epochMs, kind = 'vp') {
     const iso = new Date(epochMs).toISOString();        // 2026-11-29T15:02:07.000Z
-    return 'vp/' + iso.slice(0, 13) + '/' + iso.slice(14, 16);
+    return kind + '/' + iso.slice(0, 13) + '/' + iso.slice(14, 16);
 }
 
 /*
@@ -233,11 +259,16 @@ async function archive(pathname, env, ctx, cors) {
         copies.push({ atSeconds: Math.floor(hourStart / 1000) + minute * 60, bytes: new Uint8Array(body) });
     }
 
+    // How many copies in this hour could not be taken because MARTA did not answer.
+    const missed = await env.HISTORY.list({ prefix: 'miss/' + hour + '/' });
+
     const response = new Response(encodeBundle(copies), {
         headers: {
             'Content-Type': 'application/octet-stream',
             'Cache-Control': finished ? 'public, max-age=86400' : 'no-store',
-            'X-Headway-Copies': String(copies.length)
+            'Access-Control-Expose-Headers': 'X-Headway-Copies, X-Headway-Missed',
+            'X-Headway-Copies': String(copies.length),
+            'X-Headway-Missed': String(missed.keys.length)
         }
     });
     if (finished) ctx.waitUntil(caches.default.put(cacheKey, response.clone()));

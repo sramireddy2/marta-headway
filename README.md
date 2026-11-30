@@ -11,7 +11,7 @@
 
 [![Publish site](https://github.com/sramireddy2/marta-headway/actions/workflows/site.yml/badge.svg)](https://github.com/sramireddy2/marta-headway/actions/workflows/site.yml)
 [![Record history](https://github.com/sramireddy2/marta-headway/actions/workflows/history.yml/badge.svg)](https://github.com/sramireddy2/marta-headway/actions/workflows/history.yml)
-![Tests](https://img.shields.io/badge/tests-213_Java_%2B_115_JavaScript-14233f?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-213_Java_%2B_116_JavaScript-14233f?style=flat-square)
 [![Data](https://img.shields.io/badge/data-open%2C_no_key-178f63?style=flat-square)](docs/API.md)
 [![License](https://img.shields.io/badge/license-MIT-d8381c?style=flat-square)](LICENSE)
 
@@ -83,7 +83,7 @@ Node 22. Java 21 is needed once, to build the timetable from MARTA's published f
 ```bash
 ./mvnw -q -pl headway-gtfs compile exec:java "-Dexec.skip=false" "-Dexec.mainClass=dev.headway.gtfs.SiteDataExporter"
 npm run dev        # http://localhost:8788/ against MARTA's live feed
-npm test           # 115 tests: the calculation, the relay and the record
+npm test           # 116 tests: the calculation, the relay and the record
 ```
 
 On Windows use `.\mvnw.cmd` in place of `./mvnw`.

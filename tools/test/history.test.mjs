@@ -79,7 +79,11 @@ function fakeArchive() {
     const calls = { put: 0, list: 0, get: 0 };
     return {
         store, calls,
-        async put(key, value, options) { calls.put++; store.set(key, { value: new Uint8Array(value).slice(), options }); },
+        async put(key, value, options) {
+            calls.put++;
+            const bytes = typeof value === 'string' ? new TextEncoder().encode(value) : new Uint8Array(value).slice();
+            store.set(key, { value: bytes, options });
+        },
         async list({ prefix }) {
             calls.list++;
             return { keys: [...store.keys()].filter(k => k.startsWith(prefix)).map(name => ({ name })), list_complete: true };
@@ -108,7 +112,7 @@ describe('relay archive', () => {
         upstreamFails = false;
         edge = new Map();
         archive = fakeArchive();
-        env = { ALLOWED_ORIGINS: 'https://example.github.io', HISTORY: archive };
+        env = { ALLOWED_ORIGINS: 'https://example.github.io', HISTORY: archive, ARCHIVE_RETRY_MS: 0 };
         Date.now = () => now;
         globalThis.caches = {
             default: {
@@ -139,10 +143,29 @@ describe('relay archive', () => {
         assert.equal(held.options.expirationTtl, 21 * 86400);
     });
 
-    test('when MARTA does not answer, nothing is filed - a gap, not a wrong copy', async () => {
+    test('when MARTA does not answer it is asked twice more, and then the miss is noted, not a wrong copy', async () => {
         upstreamFails = true;
-        await assert.rejects(tick(now));
-        assert.equal(archive.store.size, 0);
+        await tick(now);
+        assert.equal(upstreamCalls, 3);
+        assert.deepEqual([...archive.store.keys()], ['miss/2026-07-15T12/02'], 'no copy; a note that there is none');
+        assert.match(new TextDecoder().decode(archive.store.get('miss/2026-07-15T12/02').value), /HTTP 503/);
+
+        // The hour still comes back with the copies it does have, and says how many it lacks.
+        upstreamFails = false;
+        await tick(Date.parse('2026-07-15T12:04:00Z'));
+        const response = await get('/archive/' + HOUR);
+        assert.equal(response.headers.get('X-Headway-Copies'), '1');
+        assert.equal(response.headers.get('X-Headway-Missed'), '1');
+    });
+
+    test('one failed answer from MARTA does not cost a copy', async () => {
+        let calls = 0;
+        globalThis.fetch = async () => (++calls === 1
+            ? new Response('busy', { status: 503 })
+            : new Response(new Uint8Array([5, 5, 5])));
+        await tick(now);
+        assert.equal(calls, 2);
+        assert.deepEqual([...archive.store.keys()], ['vp/2026-07-15T12/02']);
     });
 
     test('a relay with no archive attached keeps nothing and says so', async () => {
@@ -171,13 +194,14 @@ describe('relay archive', () => {
         await tick(now);
         assert.equal((await get('/archive/' + HOUR)).headers.get('Cache-Control'), 'no-store');
         await get('/archive/' + HOUR);
-        assert.equal(archive.calls.list, 2, 'asked the archive both times');
+        const perRequest = archive.calls.list / 2;        // one listing for copies, one for misses
+        assert.equal(perRequest, 2, 'asked the archive both times');
 
         now = Date.parse('2026-07-15T14:30:00Z');
         const first = await get('/archive/' + HOUR);
         assert.match(first.headers.get('Cache-Control'), /max-age=86400/);
         const again = await get('/archive/' + HOUR);
-        assert.equal(archive.calls.list, 3, 'the second request for a finished hour never reached the archive');
+        assert.equal(archive.calls.list, 6, 'the second request for a finished hour never reached the archive');
         assert.deepEqual([...new Uint8Array(await again.arrayBuffer())], [...new Uint8Array(await first.arrayBuffer())]);
     });
 

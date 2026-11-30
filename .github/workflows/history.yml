@@ -10,19 +10,23 @@
 #
 # It needs no secrets: the archive is MARTA's public data, read over plain https.
 #
-# If a run fails, nothing is lost - the relay keeps its copies for three weeks, and the next run
-# starts from where the record stops.
+# If a run fails or GitHub skips one, nothing is lost - the relay keeps its copies for three
+# weeks, and the next run starts from where the record stops. GitHub does skip them: the very
+# first scheduled run never fired. So this runs more often than the record needs, and each run
+# that adds something asks for the site to be published, instead of leaving that to a second
+# schedule that might be skipped too.
 
 name: Record history
 
 on:
   schedule:
-    # Every six hours, off the hour. The 08:41 run lands just before the daily publish at 09:17.
-    - cron: '41 2,8,14,20 * * *'
+    # Every three hours, off the hour, when GitHub's scheduler is least busy.
+    - cron: '41 */3 * * *'
   workflow_dispatch:
 
 permissions:
   contents: write
+  actions: write        # to start the publish workflow once the record has grown
 
 concurrency:
   group: history
@@ -64,6 +68,7 @@ jobs:
         run: node tools/history/build.mjs --out history-data
 
       - name: Save it
+        id: save
         run: |
           cd history-data
           git add -A
@@ -71,7 +76,17 @@ jobs:
             echo "Nothing new to record."
             exit 0
           fi
+          # Only a new or changed day is worth publishing; state.json alone moving on is not.
+          if ! git diff --cached --quiet -- days; then echo "grew=true" >> "$GITHUB_OUTPUT"; fi
           git -c user.name="github-actions[bot]" \
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
               commit -q -m "Record through $(node -p "require('./state.json').lastHour") UTC."
           git push origin history
+
+      # A push made by a workflow does not start other workflows, so the publish is asked for
+      # by name. This is what puts the new hours on the record page.
+      - name: Publish the site with the new record
+        if: steps.save.outputs.grew == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml

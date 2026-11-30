@@ -62,13 +62,14 @@ function renderHead() {
         return;
     }
     const all = totals(days);
-    const range = dayMonth.format(asDate(history.from))
-        + (history.to !== history.from ? ' to ' + withYear.format(asDate(history.to)) : ' ' + asDate(history.to).getUTCFullYear());
+    const oneDay = history.to === history.from;
+    const range = oneDay ? withYear.format(asDate(history.from))
+        : dayMonth.format(asDate(history.from)) + ' to ' + withYear.format(asDate(history.to));
     set('rec-range', range);
     set('rec-updated', longDay.format(new Date(history.generatedAt)));
 
-    set('rec-lede', 'From ' + range + ', in the readings where a route could be judged, its buses were '
-        + 'evenly spaced ' + percent(all.even) + ' of the time. Over the same days '
+    set('rec-lede', (oneDay ? 'On ' : 'From ') + range + ', in the readings where a route could be judged, its buses were '
+        + 'evenly spaced ' + percent(all.even) + ' of the time. Over the same ' + (oneDay ? 'hours ' : 'days ')
         + percent(all.reporting) + ' of the trips in the timetable had a bus reporting.');
 
     const ranked = rankRoutes(history.routes, { window: 'last28' }).filter(row => row.ranked).length;
