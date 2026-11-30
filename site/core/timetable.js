@@ -206,6 +206,46 @@ export class Timetable {
         };
     }
 
+    /**
+     * Where "now" stands against one trip's scheduled times.
+     *
+     * MARTA's feed goes on listing a bus under a trip long after that trip is over - parked at
+     * the end of the line, or driving back - so the engine needs to ask whether the trip a bus
+     * names is one the timetable has running. Times past midnight belong to the day before
+     * (see scheduledFor), so the trip is read on whichever of the two days puts now nearer to it.
+     *
+     * @param {{secondsOfDay: number}} clock agency-local
+     * @returns {{beforeStart: number, afterEnd: number, fraction: number}|null} seconds until its
+     *          first stop, or since its last; both 0 while it is scheduled to be running.
+     *          fraction is how much of its running time has gone, from 0 to 1. Null for a trip
+     *          the timetable does not know or could not time.
+     */
+    tripTiming(tripId, clock) {
+        const index = tripId == null ? undefined : this.tripIndex.get(String(tripId));
+        if (index === undefined) return null;
+        const start = this.tripStart[index];
+        const end = this.tripEnd[index];
+        if (start < 0 || end < start) return null;
+
+        const outside = now => now < start ? start - now : now > end ? now - end : 0;
+        const today = clock.secondsOfDay;
+        const now = outside(today + DAY_SECONDS) < outside(today) ? today + DAY_SECONDS : today;
+        return {
+            beforeStart: Math.max(0, start - now),
+            afterEnd: Math.max(0, now - end),
+            fraction: end > start ? Math.max(0, Math.min(1, (now - start) / (end - start))) : 0
+        };
+    }
+
+    /** Every trip id, in the order of tripStart, tripEnd and tripPattern. */
+    tripIds() {
+        if (!this.idList) {
+            this.idList = new Array(this.tripPattern.length);
+            for (const [id, index] of this.tripIndex) this.idList[index] = id;
+        }
+        return this.idList;
+    }
+
     /** A route by whatever the live feed calls it: static route_id or short name. */
     routeFor(realtimeRouteId) {
         return this.routeByAnyId.get(String(realtimeRouteId)) || null;

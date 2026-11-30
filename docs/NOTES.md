@@ -21,6 +21,51 @@ measured on MARTA's live feed or its published timetable.
   afternoon, 138 buses against 227 scheduled trips under way. A bus that is not in the feed looks
   exactly like a bus that is not on the road.
 
+## Checking the record against the raw copies
+
+The first two days of the record were recounted from the archived copies before anyone was shown
+a number. Four things were wrong, and all four made the buses look worse than they were.
+
+- Route 78 read as bunched for **77%** of a day. Two buses were parked at East Point station,
+  257 m and 370 m from the end of the path, just outside the 250 m the end-of-line rule looked
+  at. One was listed under a trip that had finished two hours earlier. The feed keeps a bus under
+  the trip it has finished until the next one begins, so "is this bus running?" has to be asked
+  of the timetable as well as of the map. A third of all "running together" readings had such a
+  bus in the pair that decided them. Recounted, route 78 is bunched 21% of the time and the
+  network's evenly spaced share went from 72% to 80%.
+- A bus at a terminal is rarely quite still. It pulls up to its bay, turns round, moves forward
+  when the one in front leaves, and each shuffle of more than 25 m put it back among the running
+  buses, a few metres from its neighbour. Route 39 "bunched" in its first tenth and its last.
+  At either end of the path, a bus whose trip the timetable does not have running is waiting.
+- Of the moving buses 15 to 30 minutes past their trip's scheduled end, **four in ten were
+  travelling backwards** along its path: finished, heading back, still listed under the old
+  trip. Among buses inside their trip's times it is one reading in a hundred.
+- "45% of scheduled trips had a bus reporting" was counted moment by moment. A bus ten minutes
+  late spends those ten minutes on a trip the timetable says is over while its next trip has no
+  bus, so it is missing twice. Counted trip by trip, the way ghost buses are counted elsewhere,
+  **54%** of scheduled trips appeared in the feed, and the more useful finding was underneath:
+  11 of 80 routes never appeared at all.
+- The copies are meant to be two minutes apart. MARTA republishes its feed every 30 seconds, so
+  they are 60, 90, 120, 150 or 240 seconds apart, and a 150-second memory left more than one bus
+  in ten with a single sighting, which cannot be told from a parked one. The sighting before is now
+  always kept.
+- Every run of the recount started cold, so its first copy judged every bus on one sighting. It
+  is now shown the last copies of the hour before.
+- Routes 187 and 67 go out and come back along one road, so every place on the path is passed
+  twice. A bus setting off was as likely to be snapped to the last metres of the path as the
+  first, and then seen to travel "backwards". The first time a bus is seen on a trip, where the
+  timetable says the trip should be by now decides which pass it is on. And the search for a
+  bus's next position reached as far behind it as ahead: harmless at 20 seconds a reading, 3.6 km
+  each way at two minutes, which on a 5.6 km loop takes in the other pass.
+- The first version of the recount deleted a day's old file before counting it again. Had the
+  relay been unreachable at that moment the day would have been gone for good, with the copies
+  to rebuild it still sitting in the archive. A second reviewer found that, not me. The old file
+  now stays until its replacement is written.
+- Readings pile up fast, and "enough readings" was the only test a finding had to pass. Two days
+  produced "on weekdays, bunching was most common in the afternoon peak" from one Monday, and a
+  week-on-week trend from a Sunday evening and that Monday. Comparisons between kinds of day and
+  between weeks now need days as well as readings.
+
 ## Working out what "scheduled" means
 
 - Route 89 inbound looked like "a bus every 4 minutes". It is two branches, each every 30,

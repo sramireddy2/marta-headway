@@ -13,6 +13,9 @@
 # If a run fails or is skipped, nothing is lost - the relay keeps its copies for three weeks,
 # and the next run starts from where the record stops.
 #
+# When the way of counting changes (METHOD in tools/history/record.mjs), the first run after it
+# counts again every day the relay still has copies for. That needs nothing done here.
+#
 # Who starts it: the schedule below, and the relay. GitHub's scheduler did not fire once in this
 # repository's first day, so the relay also asks for this workflow every three hours (see
 # GITHUB_REPO in worker/wrangler.toml). Two starts for the same hours are harmless. Each run that

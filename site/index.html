@@ -141,7 +141,7 @@
         <li><i class="glyph on-schedule"></i><span>Evenly spaced</span><em></em><b data-count="ON_SCHEDULE">–</b></li>
         <li><i class="glyph gapping"></i><span>Spread out</span><em>&ge; 1&frac12;&times;</em><b data-count="GAPPING">–</b></li>
         <li><i class="glyph severe-gapping"></i><span>Long gap</span><em>&ge; 2&frac12;&times;</em><b data-count="SEVERE_GAPPING">–</b></li>
-        <li><i class="glyph none"></i><span>No verdict</span><em>one bus out, or at the end of the line</em><b data-count="NONE">–</b></li>
+        <li><i class="glyph none"></i><span>No verdict</span><em>one bus out, or between trips</em><b data-count="NONE">–</b></li>
       </ul>
     </section>
 
@@ -230,9 +230,11 @@
         <li>
           <h3>Measure</h3>
           <p>Buses on the same route and direction are put in order along the road, and the
-             distance between each bus and the one ahead is the gap. A bus standing still within
-             250&nbsp;m of the end of its path is on a break and is left out. On routes with
-             branches or short-turns, two buses are compared only where their paths share a road.</p>
+             distance between each bus and the one ahead is the gap. A bus that is between trips
+             is left out: standing at either end of its path, parked after its trip is over, or
+             driving back along the route. MARTA's feed goes on listing a bus under a trip it has
+             finished, so the timetable is used to tell. On routes with branches or short-turns,
+             two buses are compared only where their paths share a road.</p>
         </li>
         <li>
           <h3>Compare</h3>
@@ -315,7 +317,10 @@
         <tbody>
           <tr><td>A bus position counts if it is newer than</td><td>90 seconds</td></tr>
           <tr><td>A bus is off its route beyond</td><td>150 m from its path</td></tr>
-          <tr><td>End-of-line break</td><td>moved under 25 m, within 250 m of either end</td></tr>
+          <tr><td>On a break at the end of the line</td><td>moved under 25 m, within 250 m of either end</td></tr>
+          <tr><td>Waiting at the end of the line</td><td>within 250 m of either end, outside its trip's scheduled times</td></tr>
+          <tr><td>Parked</td><td>not moved 25 m in 90 seconds, its trip not begun or over by 5 minutes</td></tr>
+          <tr><td>Heading back</td><td>100 m backwards along its path</td></tr>
           <tr><td>Two paths share a road when within</td><td>40 m of each other</td></tr>
           <tr><td>Scheduled frequency is taken from trips within</td><td>45 minutes of now</td></tr>
           <tr><td>A problem is closed after</td><td>3 minutes without a problem reading</td></tr>
@@ -327,12 +332,19 @@
       <h2><span class="num">3</span>Limits</h2>
       <ul class="limits">
         <li><b>A missing bus and an unreported bus look the same.</b> MARTA's live feed lists fewer
-            buses than its timetable says are running. On one Sunday afternoon it listed 138
-            buses while 227 scheduled trips were under way. A long gap on this map can mean a bus
-            is missing from the road or only from the feed.</li>
-        <li><b>There is no history yet.</b> The page knows only what it has seen since you opened
-            it. &ldquo;For at least 4 min&rdquo; means this page has watched the problem for four
-            minutes, not that it began four minutes ago.</li>
+            buses than its timetable says are running. In the first two days recorded, about half
+            of scheduled trips appeared in the feed at all; <a href="record.html">the record</a>
+            keeps the current figure, route by route. A long gap on this map can mean a bus is
+            missing from the road or only from the feed, which is why bunching is the firmer
+            reading: two buses seen close together are close together.</li>
+        <li><b>This page has no memory.</b> It knows only what it has seen since you opened it.
+            &ldquo;For at least 4 min&rdquo; means this page has watched the problem for four
+            minutes, not that it began four minutes ago. Past days are on
+            <a href="record.html">the record</a>.</li>
+        <li><b>A bus listed under an old trip but still moving forward is counted.</b> The feed
+            sometimes keeps a trip number long after that trip was due to finish. If the bus is
+            moving the right way along the path it is measured like any other, because it may be
+            running late or running the next trip under the old number.</li>
         <li><b>Gaps are distances, turned into minutes.</b> The minutes shown assume buses move at
             the speed the timetable expects. In heavy traffic the real wait is longer.</li>
         <li><b>Infrequent routes are often not judged.</b> A verdict needs two buses out in the

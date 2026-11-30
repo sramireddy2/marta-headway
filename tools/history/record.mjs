@@ -13,14 +13,20 @@
  *   measured   of those, copies in which it had a verdict (two buses out, and a timetable)
  *   together, bunched, even, spread, longGap   the verdict, one count each
  *   scheduled  trips the timetable had under way in that direction, summed over the copies
- *   matched    of those, the ones that had a bus reporting
+ *   matched    of those, the ones that had a bus reporting at that very moment
+ *   tripsDue   scheduled trips whose whole run fell inside the hours recorded
+ *   tripsSeen  of those, the ones a bus reported at any point (see settleTrips)
  *
  * A copy is two minutes, so "bunched 90 times" reads as "bunched for about three hours". Shares
  * of the verdicts are always of MEASURED copies: a route that could not be judged was not "fine".
- * matched / scheduled is the share of the timetable that showed up in the feed - what New York's
- * MTA publishes as "service delivered" and Chicago's volunteers track as ghost buses - and it is
- * the number every "long gap" has to be read against, because a bus missing from the feed and a
- * bus missing from the road look the same.
+ *
+ * tripsSeen / tripsDue is the share of the timetable that showed up in the feed - what Chicago's
+ * volunteers track as ghost buses - and it is the number every "long gap" has to be read against,
+ * because a bus missing from the feed and a bus missing from the road look the same. It is counted
+ * trip by trip and not moment by moment (matched / scheduled) because a bus running ten minutes
+ * late is, for ten minutes, reporting a trip the timetable says is over while the trip it should
+ * have begun has nobody on it: moment by moment that bus is missing twice, and in the first day
+ * recorded that alone took nine points off the figure.
  *
  * Three more things are kept per direction, for the analyses on the record page:
  *
@@ -49,6 +55,9 @@ export const MINUTES_PER_COPY = 2;
  */
 const REPLAY_TRACK_WINDOW_MS = 150_000;
 
+/** ...and the track kept has to span three, to see a bus that has stopped for good. */
+const REPLAY_KEEP_MS = 300_000;
+
 /** A copy whose own timestamp is this far from when it was taken is MARTA's feed standing still. */
 const MAX_FEED_LAG_MS = 10 * 60_000;
 
@@ -58,7 +67,27 @@ export const PERIODS = [
 ];
 
 /** Order of the numbers in a group's per-period array, and of the fields beside it. */
-export const COUNTS = ['seen', 'measured', 'together', 'bunched', 'even', 'spread', 'longGap', 'scheduled', 'matched'];
+export const COUNTS = ['seen', 'measured', 'together', 'bunched', 'even', 'spread', 'longGap', 'scheduled', 'matched',
+    'tripsDue', 'tripsSeen'];
+
+/**
+ * Which way of counting made a day's file. It goes up whenever the same copies would give
+ * different numbers, so that days counted the old way are never added to days counted the new
+ * way: build.mjs counts them again while the relay still has their copies.
+ *
+ *   1  the first record
+ *   2  buses parked, waiting at a terminal or heading back under a finished trip are no longer
+ *      measured as if they were running; trips are counted as seen or not, one by one
+ */
+export const METHOD = 2;
+
+const HOUR_MS = 3_600_000;
+
+/**
+ * An hour counts as watched when at least this many of its thirty copies could be used. Below
+ * that, a trip not seen in it may only mean nobody was looking.
+ */
+export const WATCHED_COPIES = 10;
 
 /** How many stretches a route is cut into for "where does the bunching happen". */
 export const WHERE_BINS = 10;
@@ -69,7 +98,7 @@ const FIELD_OF = {
 };
 
 const NETWORK = ['copies', 'reporting', 'onTrip', 'scheduled', 'matched',
-    'directions', 'measured', 'even', 'problems'];
+    'directions', 'measured', 'even', 'problems', 'running', 'setAside', 'tripsDue', 'tripsSeen'];
 
 export function periodOf(secondsOfDay) {
     const hour = Math.floor(secondsOfDay / 3600);
@@ -89,13 +118,16 @@ function zeros(names) {
 export function emptyDay(date) {
     return {
         v: 1,
+        method: METHOD,
         date,
         minutesPerCopy: MINUTES_PER_COPY,
         hours: [],              // the UTC hours already folded in, so none is counted twice
+        tripHours: [],          // the UTC hours whose scheduled trips have been counted
         skipped: { repeats: 0, stale: 0, unreadable: 0, missed: 0 },
         network: zeros(NETWORK),
         periods: {},            // period -> the same fields as network
-        groups: {}              // "121:0" -> counts, see COUNTS
+        groups: {},             // "121:0" -> counts, see COUNTS
+        seenTrips: {}           // UTC hour -> the trips buses reported in it, see packIds
     };
 }
 
@@ -117,7 +149,7 @@ export class Recorder {
      */
     constructor(timetable, days = new Map()) {
         this.timetable = timetable;
-        this.engine = new HeadwayEngine(timetable, { trackWindowMs: REPLAY_TRACK_WINDOW_MS });
+        this.engine = new HeadwayEngine(timetable, { trackWindowMs: REPLAY_TRACK_WINDOW_MS, keepMs: REPLAY_KEEP_MS });
         this.days = days;
         this.touched = new Set();
         this.lastHeaderMs = 0;
@@ -129,6 +161,51 @@ export class Recorder {
         return day;
     }
 
+    /** The day a UTC hour belongs to. Atlanta is a whole number of hours from UTC. */
+    dayOf(hour) {
+        return this.day(dashed(agencyClock(Date.parse(hour + ':00:00Z')).dateKey));
+    }
+
+    /** The same, but never starting a day that is not there: for looking, not for adding. */
+    dayIfAny(hour) {
+        return this.days.get(dashed(agencyClock(Date.parse(hour + ':00:00Z')).dateKey)) || null;
+    }
+
+    group(day, key, route, direction, headsign) {
+        const group = day.groups[key] || (day.groups[key] = emptyGroup(route, direction, headsign));
+        if (headsign && !group.headsign) group.headsign = headsign;
+        return group;
+    }
+
+    bump(group, period, name, by = 1) {
+        group[name] = (group[name] || 0) + by;
+        const inPeriod = group.periods[period] || (group.periods[period] = COUNTS.map(() => 0));
+        while (inPeriod.length < COUNTS.length) inPeriod.push(0);
+        inPeriod[COUNTS.indexOf(name)] += by;
+    }
+
+    /**
+     * Shows the engine some copies without counting them.
+     *
+     * Whether a bus is moving is judged against where it was in the copy before. A run that
+     * starts cold has no copy before, so build.mjs hands over the last few of the hour already
+     * recorded and the first copy that counts is judged like any other.
+     */
+    warmUp(copies) {
+        for (const copy of copies) {
+            if (!copy.bytes.length) continue;
+            let feed;
+            try {
+                feed = decodeVehiclePositions(copy.bytes);
+            } catch {
+                continue;
+            }
+            if (!(feed.timestampMs > this.lastHeaderMs)) continue;
+            this.lastHeaderMs = feed.timestampMs;
+            this.engine.ingest(feed);
+        }
+    }
+
     /**
      * Folds one hour of copies in.
      *
@@ -137,19 +214,114 @@ export class Recorder {
      * @returns {boolean} false if that hour was already in the record and nothing was done
      */
     addHour(hour, copies) {
-        // Atlanta is a whole number of hours from UTC, so one UTC hour is always one local date.
-        const date = dashed(agencyClock(Date.parse(hour + ':00:00Z')).dateKey);
-        const day = this.day(date);
-        if (day.hours.includes(hour)) return false;
+        const day = this.dayOf(hour);
+        // A day counted an older way is never added to: its numbers would stop meaning anything.
+        if ((day.method || 1) !== METHOD || day.hours.includes(hour)) return false;
 
-        for (const copy of copies) this.addCopy(day, copy.atSeconds * 1000, copy.bytes);
+        const seen = new Set();
+        const before = day.network.copies || 0;
+        for (const copy of copies) this.addCopy(day, copy.atSeconds * 1000, copy.bytes, seen);
         day.hours.push(hour);
         day.hours.sort();
-        this.touched.add(date);
+        // Only an hour that was properly watched gets a list of the trips seen in it, even an
+        // empty one. An hour with a hole where the copies should be has none, and no trip that
+        // ran through it is counted for or against the feed.
+        if ((day.network.copies || 0) - before >= WATCHED_COPIES) {
+            (day.seenTrips || (day.seenTrips = {}))[hour] = packIds(seen);
+        }
+        this.touched.add(day.date);
+
+        // The trips that were due to finish in the hour before can be counted now: a bus running
+        // late on one of them has had this hour to show up in.
+        this.settleTrips(hourBefore(hour));
         return true;
     }
 
-    addCopy(day, takenAtMs, bytes) {
+    /**
+     * Counts the scheduled trips that were due to finish in one hour, and how many of them a bus
+     * ever reported.
+     *
+     * A trip is counted when the record watched its whole run - every hour from the one it was
+     * due to start in to the one after it was due to finish - so a trip the record only caught
+     * part of is not held against the feed. It is "seen" if any bus reported its trip id in any
+     * copy from the hour before its start to the hour after its finish.
+     *
+     * Trip ids repeat every day the service runs, which is why sightings are filed by hour and
+     * not kept as one list: Monday's sighting of a trip must not vouch for Tuesday's.
+     */
+    settleTrips(hour) {
+        const day = this.dayIfAny(hour);
+        if (!day || (day.method || 1) !== METHOD || !day.hours.includes(hour)) return;
+        if (!day.tripHours) day.tripHours = [];
+        if (day.tripHours.includes(hour)) return;
+
+        const timetable = this.timetable;
+        const hourMs = Date.parse(hour + ':00:00Z');
+        const afterMs = hourMs + HOUR_MS;
+        const clock = agencyClock(hourMs);
+
+        const sightings = new Map();       // UTC hour -> Set of trip ids, or null if not watched
+        const seenIn = key => {
+            if (!sightings.has(key)) {
+                const from = this.dayIfAny(key);
+                const watched = from && (from.method || 1) === METHOD && from.seenTrips && from.seenTrips[key];
+                sightings.set(key, watched ? unpackIds(watched) : null);
+            }
+            return sightings.get(key);
+        };
+
+        // Today's service, and yesterday's for the trips the timetable writes past midnight.
+        const serviceDays = [clock.dateKey];
+        if (!timetable.permissive) serviceDays.push(clock.previousDateKey);
+
+        const ids = timetable.tripIds();
+        for (const dateKey of serviceDays) {
+            const active = timetable.activeOn(dateKey);
+            const zeroMs = serviceDayStartMs(dateKey);
+            for (let i = 0; i < ids.length; i++) {
+                const start = timetable.tripStart[i];
+                const end = timetable.tripEnd[i];
+                if (start < 0 || end < start) continue;
+                const endMs = zeroMs + end * 1000;
+                if (endMs < hourMs || endMs >= afterMs) continue;
+                const pattern = timetable.patterns[timetable.tripPattern[i]];
+                if (!pattern.shape) continue;
+                if (!timetable.permissive && !active.has(pattern.serviceId)) continue;
+
+                const startMs = zeroMs + start * 1000;
+                const firstHourMs = Math.floor(startMs / HOUR_MS) * HOUR_MS;
+                let watched = true;
+                let seen = false;
+                for (let at = firstHourMs; watched && at <= afterMs; at += HOUR_MS) {
+                    const inHour = seenIn(hourKey(at));
+                    if (inHour === null) watched = false;
+                    else if (inHour.has(ids[i])) seen = true;
+                }
+                if (!watched) continue;
+                if (!seen) {
+                    const early = seenIn(hourKey(firstHourMs - HOUR_MS));
+                    seen = early !== null && early.has(ids[i]);
+                }
+
+                const period = periodOf(agencyClock((startMs + endMs) / 2).secondsOfDay);
+                const group = this.group(day, pattern.group, pattern.route.shortName, pattern.directionId, pattern.headsign);
+                const inPeriod = day.periods[period] || (day.periods[period] = zeros(NETWORK));
+                this.bump(group, period, 'tripsDue');
+                day.network.tripsDue = (day.network.tripsDue || 0) + 1;
+                inPeriod.tripsDue = (inPeriod.tripsDue || 0) + 1;
+                if (seen) {
+                    this.bump(group, period, 'tripsSeen');
+                    day.network.tripsSeen = (day.network.tripsSeen || 0) + 1;
+                    inPeriod.tripsSeen = (inPeriod.tripsSeen || 0) + 1;
+                }
+            }
+        }
+        day.tripHours.push(hour);
+        day.tripHours.sort();
+        this.touched.add(day.date);
+    }
+
+    addCopy(day, takenAtMs, bytes, seenTrips = new Set()) {
         if (!bytes.length) {
             // The relay files an empty entry when MARTA did not answer three times running.
             day.skipped.missed = (day.skipped.missed || 0) + 1;
@@ -177,16 +349,8 @@ export class Recorder {
         const clock = agencyClock(headerMs);
         const period = periodOf(agencyClock(takenAtMs).secondsOfDay);
 
-        const groupFor = (key, route, direction, headsign) => {
-            const group = day.groups[key] || (day.groups[key] = emptyGroup(route, direction, headsign));
-            if (headsign && !group.headsign) group.headsign = headsign;
-            return group;
-        };
-        const bump = (group, name, by = 1) => {
-            group[name] += by;
-            const inPeriod = group.periods[period] || (group.periods[period] = COUNTS.map(() => 0));
-            inPeriod[COUNTS.indexOf(name)] += by;
-        };
+        const groupFor = (key, route, direction, headsign) => this.group(day, key, route, direction, headsign);
+        const bump = (group, name, by = 1) => this.bump(group, period, name, by);
 
         // ---- how many buses should be out, and how many of those are in the feed
         const underWay = this.timetable.tripsUnderWay(clock);
@@ -204,6 +368,7 @@ export class Recorder {
             const pattern = this.timetable.resolve(bus.tripId);
             if (!pattern) continue;
             seenNow.onTrip++;
+            seenTrips.add(String(bus.tripId));
             if (!underWay.includes(bus.tripId)) continue;
             seenNow.matched++;
             bump(groupFor(pattern.group, pattern.route.shortName, pattern.directionId, pattern.headsign), 'matched');
@@ -217,6 +382,10 @@ export class Recorder {
             const field = route.vehicleCount >= 2 ? FIELD_OF[route.status] : undefined;
             bump(group, 'seen');
             seenNow.directions++;
+            // Of the buses reporting on a path: the ones counted as running, and the ones left
+            // out as parked, waiting at a terminal or heading back.
+            seenNow.running += route.vehicleCount;
+            seenNow.setAside += route.layoverVehicles.length;
             if (!field) continue;
 
             bump(group, 'measured');
@@ -242,8 +411,8 @@ export class Recorder {
 
         const inPeriod = day.periods[period] || (day.periods[period] = zeros(NETWORK));
         for (const name of NETWORK) {
-            day.network[name] += seenNow[name];
-            inPeriod[name] += seenNow[name];
+            day.network[name] = (day.network[name] || 0) + seenNow[name];
+            inPeriod[name] = (inPeriod[name] || 0) + seenNow[name];
         }
     }
 
@@ -261,15 +430,70 @@ export class Recorder {
     }
 }
 
+const hourKey = epochMs => new Date(epochMs).toISOString().slice(0, 13);
+const hourBefore = hour => hourKey(Date.parse(hour + ':00:00Z') - HOUR_MS);
+
 /**
- * A day as text. One group per line, in route order, so a change to the record shows up in a
- * diff as the lines that changed and the file can be read without a tool.
+ * The instant a service day's times are counted from: twelve hours before noon in Atlanta.
+ *
+ * That is midnight on every day but two. GTFS defines it this way so that "25:10:00" and
+ * "01:30:00" mean one moment each on the nights the clocks change; counting from the wall
+ * clock's midnight instead would count every trip due in between 1 and 2 AM twice in November
+ * and never in March.
+ *
+ * @param {string} dateKey "YYYYMMDD"
+ */
+export function serviceDayStartMs(dateKey) {
+    // Noon in Atlanta is 16:00 or 17:00 UTC; start from one and correct by what the clock says.
+    const guess = Date.UTC(+dateKey.slice(0, 4), +dateKey.slice(4, 6) - 1, +dateKey.slice(6, 8), 17);
+    const noonMs = guess - (agencyClock(guess).secondsOfDay - 12 * 3600) * 1000;
+    return noonMs - 12 * HOUR_MS;
+}
+
+/**
+ * Trip ids as they are written into a day's file.
+ *
+ * MARTA's are eight-digit numbers issued in runs, so sorted and written as "the first, then the
+ * step to each next one" they take about a third of the room. Ids that are not plain whole
+ * numbers are written as they are.
+ *
+ * @param {Iterable<string>} ids
+ * @returns {Array<number|string>}
+ */
+export function packIds(ids) {
+    const list = [...ids];
+    if (!list.every(id => /^(0|[1-9]\d{0,14})$/.test(id))) return list.sort();
+    const numbers = list.map(Number).sort((a, b) => a - b);
+    return numbers.map((value, i) => i === 0 ? value : value - numbers[i - 1]);
+}
+
+/** @returns {Set<string>} the ids packIds was given */
+export function unpackIds(packed) {
+    const out = new Set();
+    if (!packed || !packed.length) return out;
+    if (typeof packed[0] !== 'number') {
+        for (const id of packed) out.add(String(id));
+        return out;
+    }
+    let running = 0;
+    for (const step of packed) out.add(String(running += step));
+    return out;
+}
+
+/**
+ * A day as text. One group per line, in route order, and one hour of trips per line, so a change
+ * to the record shows up in a diff as the lines that changed and the file can be read without a
+ * tool.
  */
 export function serialiseDay(day) {
     const groups = Object.keys(day.groups).sort((a, b) =>
         a.localeCompare(b, 'en', { numeric: true }));
     const head = { ...day };
     delete head.groups;
+    delete head.seenTrips;
     const lines = groups.map(key => '    ' + JSON.stringify(key) + ': ' + JSON.stringify(day.groups[key]));
-    return JSON.stringify(head, null, 2).replace(/\n}$/, ',\n  "groups": {\n' + lines.join(',\n') + '\n  }\n}\n');
+    const trips = Object.keys(day.seenTrips || {}).sort()
+        .map(hour => '    ' + JSON.stringify(hour) + ': ' + JSON.stringify(day.seenTrips[hour]));
+    return JSON.stringify(head, null, 2).replace(/\n}$/, ',\n  "groups": {\n' + lines.join(',\n') + '\n  },\n'
+        + '  "seenTrips": {\n' + trips.join(',\n') + '\n  }\n}\n');
 }

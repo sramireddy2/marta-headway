@@ -50,16 +50,44 @@ For each route and direction:
 | `spread` | One and a half to two and a half |
 | `longGap` | Two and a half times the scheduled gap or more |
 | `scheduled` | Trips the timetable had under way in that direction, summed over the copies |
-| `matched` | Of those, the ones that had a bus reporting |
+| `matched` | Of those, the ones that had a bus reporting at that very moment |
+| `tripsDue` | Scheduled trips whose whole run fell inside the hours recorded. A count of trips, not of copies |
+| `tripsSeen` | Of those, the trips a bus reported at any point |
 
 `together + bunched + even + spread + longGap = measured`. Shares should be taken **of
 `measured`**, not of `seen`: a direction that could not be judged was not "fine".
 
-`matched / scheduled` is the share of that direction's timetable that showed up in the feed. A
-direction with trips scheduled and no bus reporting at all is in the record, with `seen` of 0.
+`tripsSeen / tripsDue` is the share of that direction's timetable that showed up in the feed. A
+trip is due when the record watched every hour from the one it was scheduled to start in to the
+one after it was scheduled to finish, an hour being watched when at least ten of its thirty
+copies could be used. It is seen if any bus reported its trip id in any copy from the hour before
+its start to the hour after its finish. So a trip that ran through a hole in the record is
+counted neither for nor against the feed. A direction with trips scheduled and no bus
+reporting at all is in the record, with `seen` of 0 and `tripsSeen` of 0.
+
+Use that and not `matched / scheduled`. A bus running ten minutes late spends ten minutes
+reporting a trip the timetable says is over, while the trip it should have begun has no bus:
+moment by moment it is missing twice. Over the first day recorded that put `matched / scheduled`
+at 45% where 54% of trips had in fact appeared.
 
 Where a file gives these as an array, the order is the `counts` field of `history.json`:
-`seen, measured, together, bunched, even, spread, longGap, scheduled, matched`.
+`seen, measured, together, bunched, even, spread, longGap, scheduled, matched, tripsDue, tripsSeen`.
+
+### Which buses are measured
+
+MARTA's feed goes on listing a bus under a trip it has finished: parked at the end of the line,
+or driving back. Such a bus is shown on the map and left out of the gaps. A bus is left out while
+any of these holds:
+
+- it has moved less than 25 m lately and is within 250 m of either end of its path;
+- it is within 250 m of either end and the timetable does not have its trip running (not yet due
+  to leave, or already due to have arrived);
+- it has not moved 25 m in 90 seconds and its trip has not begun or was due to finish more than
+  five minutes ago, wherever on the path it is;
+- it has travelled 100 m backwards along its path.
+
+A bus listed under an old trip that is still moving forward along the path is measured like any
+other. The day files count both kinds per copy, as `running` and `setAside`.
 
 Each direction also carries, in the day files and (summed over 28 days) in `history.json`:
 
@@ -69,12 +97,30 @@ Each direction also carries, in the day files and (summed over 28 days) in `hist
 | `frequent` | True when that average is 15 minutes or less |
 | `where` / `where28` | Ten counts: which tenth of the route the closest pair was on, each time the verdict was `together` or `bunched`. The first is nearest the first stop |
 | `wait` / `wait28` | Two sums over the gaps between consecutive buses, in seconds: the gaps, and their squares. The average wait of a rider arriving at random is the second divided by twice the first. Treat it with care: buses that do not report make the gaps too long |
-| `periods28` | The nine counts for each part of the day |
-| `dayTypes28` | The nine counts for `weekday`, `saturday` and `sunday` |
-| `weeks` | The nine counts for each week listed in the top-level `weeks` (each named by its Monday), up to eight |
+| `periods28` | The eleven counts for each part of the day |
+| `dayTypes28` | The eleven counts for `weekday`, `saturday` and `sunday` |
+| `weeks` | The eleven counts for each week listed in the top-level `weeks` (each named by its Monday), up to eight |
 
 `history.json` also has a `network` section: `when` (part of the day, then kind of day, then the
-nine counts), `tiers` (`frequent` and `other`) and `weeks`.
+eleven counts), `tiers` (`frequent` and `other`) and `weeks`. Beside the top-level `weeks`,
+`weekDays` says how many days of each week are in the record.
+
+### The way of counting has a version
+
+Every day file carries `method`, and `history.json` carries the `method` its totals were made by.
+The number goes up whenever the same raw copies would give different numbers. When that happens,
+days still inside the relay's three weeks of copies are counted again; older days are published
+exactly as they were, listed in `history.json` under `olderMethod`, and left out of every total.
+
+| `method` | What changed |
+|---|---|
+| 1 | The first record (29 and 30 November 2026 only; since counted again) |
+| 2 | Buses between trips are no longer measured as if they were running, and `tripsDue` / `tripsSeen` were added |
+
+A day file also holds `seenTrips`: for each UTC hour that was watched, the trip ids buses reported in it. Where
+the ids are whole numbers they are written sorted, as the first id followed by the step to each
+next one (`[11715026, 7, 2]` is 11715026, 11715033, 11715035). `tripHours` lists the hours whose
+scheduled trips have been counted, which is always one hour behind `hours`.
 
 For the network as a whole, per day:
 
@@ -85,11 +131,15 @@ For the network as a whole, per day:
 | `reporting` | Buses in the feed with a position less than 90 seconds old, summed |
 | `onTrip` | Of those, buses on a trip the timetable knows |
 | `matched` | Of those, buses on a trip the timetable had under way at that moment |
+| `running` | Buses on their path and counted in the gaps, summed |
+| `setAside` | Buses on their path but between trips, summed (see above) |
 | `directions` | Route directions with a bus reporting, summed |
 | `measured`, `even`, `problems` | Verdicts given, verdicts of "even", and all the rest |
+| `tripsDue`, `tripsSeen` | Scheduled trips the record covered, and how many of them a bus ever reported |
 
-`matched / scheduled` is the share of scheduled trips that had a bus reporting. Read every
-"long gap" against it: a bus missing from the feed and a bus missing from the road look the same.
+`tripsSeen / tripsDue` is the share of scheduled trips that appeared in the feed. Read every
+"long gap" against it: a bus missing from the feed and a bus missing from the road look the same,
+and so do a bus that ran without reporting and a trip that did not run.
 
 Parts of the day are in Atlanta time: `night` 00:00 to 06:00, `am` 06:00 to 09:00, `midday`
 09:00 to 15:00, `pm` 15:00 to 19:00, `evening` 19:00 to 24:00.
@@ -107,11 +157,11 @@ const worst = history.routes
     .slice(0, 10);
 ```
 
-How much of the scheduled service was reporting each day:
+How much of the scheduled service appeared in the feed each day:
 
 ```js
 for (const day of history.days) {
-    console.log(day.date, Math.round(100 * day.matched / day.scheduled) + '%');
+    console.log(day.date, Math.round(100 * day.tripsSeen / day.tripsDue) + '%');
 }
 ```
 
@@ -155,6 +205,11 @@ bytes, and every request counts against a free allowance shared with the map.
 - **The record starts when recording started.** There is nothing before it, and a day with few
   `hours` listed was only partly recorded.
 - **Two-minute copies.** A bunch that formed and cleared inside two minutes may not appear.
+- **The closest pair decides.** A direction is `even` when its closest pair of buses is about the
+  scheduled distance apart, and `spread` or `longGap` only when even its closest pair is far
+  apart. A direction with one tight pair and one long gap is counted once, as bunched. Bunching is
+  therefore the firm figure, and it does not depend on every bus reporting; the gap figures do.
+- **Check `method`.** Days counted different ways are not comparable; see above.
 - **Infrequent routes are rarely measured.** A verdict needs two buses out in the same direction
   and at least two scheduled trips within 45 minutes.
 - **Gaps are distances.** They are compared with the distance the timetable implies. Minutes

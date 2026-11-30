@@ -11,7 +11,7 @@
 
 [![Publish site](https://github.com/sramireddy2/marta-headway/actions/workflows/site.yml/badge.svg)](https://github.com/sramireddy2/marta-headway/actions/workflows/site.yml)
 [![Record history](https://github.com/sramireddy2/marta-headway/actions/workflows/history.yml/badge.svg)](https://github.com/sramireddy2/marta-headway/actions/workflows/history.yml)
-![Tests](https://img.shields.io/badge/tests-213_Java_%2B_121_JavaScript-14233f?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-213_Java_%2B_148_JavaScript-14233f?style=flat-square)
 [![Data](https://img.shields.io/badge/data-open%2C_no_key-178f63?style=flat-square)](docs/API.md)
 [![License](https://img.shields.io/badge/license-MIT-d8381c?style=flat-square)](LICENSE)
 
@@ -40,7 +40,7 @@ On a frequent route nobody reads a timetable, so the gap between buses *is* the 
 ## How it measures
 
 1. **Locate.** Read MARTA's live vehicle feed, match each bus to its scheduled trip, and snap its position onto that trip's path.
-2. **Measure.** Order the buses on each route and direction along the road. The distance to the bus ahead is the gap. Buses on a break at the end of the line are left out; on routes with branches, buses are compared only where their paths share a road.
+2. **Measure.** Order the buses on each route and direction along the road. The distance to the bus ahead is the gap. Buses between trips are left out: on a break at the end of the line, parked after their trip is over, or driving back. On routes with branches, buses are compared only where their paths share a road.
 3. **Compare.** From the timetable, work out how far apart buses are meant to be at that place and hour. Observed gap divided by scheduled gap is the ratio.
 4. **Classify.** The tightest pair on a route decides its state.
 
@@ -83,7 +83,7 @@ Node 22. Java 21 is needed once, to build the timetable from MARTA's published f
 ```bash
 ./mvnw -q -pl headway-gtfs compile exec:java "-Dexec.skip=false" "-Dexec.mainClass=dev.headway.gtfs.SiteDataExporter"
 npm run dev        # http://localhost:8788/ against MARTA's live feed
-npm test           # 121 tests: the calculation, the relay and the record
+npm test           # 148 tests: the calculation, the relay and the record
 ```
 
 On Windows use `.\mvnw.cmd` in place of `./mvnw`.
@@ -102,10 +102,12 @@ On Windows use `.\mvnw.cmd` in place of `./mvnw`.
 
 ## Accuracy and limits
 
-- **A missing bus and an unreported bus look the same.** MARTA's feed lists fewer buses than its timetable has running, so a long gap may be a bus that is on the road but not in the feed. The record publishes how much of the timetable reported, per route, so every gap can be read against it.
+- **A missing bus and an unreported bus look the same.** In the first days recorded, about half of MARTA's scheduled trips appeared in its feed and eleven routes never did, so a long gap may be a bus that is on the road but not in the feed. The record publishes how many scheduled trips appeared, per route, so every gap can be read against it. Bunching is the firmer reading: two buses seen close together are close together.
+- **The feed lists buses under trips they have finished.** A bus is measured only while the timetable has its trip running or it is plainly still moving forward along the route. The rules, and what was measured to set them, are in the [engineering notes](docs/NOTES.md).
 - **Gaps are distances.** Minutes shown assume buses move at timetable speed.
 - **Infrequent routes are rarely judged.** A verdict needs two buses out in the same direction and two scheduled trips within 45 minutes.
-- **Short records mislead.** A direction judged for less than two hours is listed but never ranked, and a finding is written only when both sides of the comparison have enough readings.
+- **Short records mislead.** A direction judged for less than two hours is listed but never ranked, and a finding is written only when both sides of the comparison have enough readings and enough days behind them.
+- **The way of counting has a version.** When it changes, days are counted again from the raw copies, which are kept for three weeks. Older days are published as they were and left out of the totals.
 
 The calculation is covered by tests that use invented buses whose right answer is arithmetic. What went wrong along the way, and what it taught, is in the [engineering notes](docs/NOTES.md).
 

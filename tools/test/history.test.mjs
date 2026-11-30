@@ -19,7 +19,9 @@ import { fileURLToPath } from 'node:url';
 
 import { encodeBundle, decodeBundle } from '../../worker/bundle.js';
 import { decodeShapes, Timetable } from '../../site/core/timetable.js';
-import { Recorder, serialiseDay, periodOf, COUNTS } from '../history/record.mjs';
+import {
+    Recorder, serialiseDay, serviceDayStartMs, periodOf, packIds, unpackIds, COUNTS, METHOD, WATCHED_COPIES
+} from '../history/record.mjs';
 import { encodeFeed, tinyFeed, latAt, BASE_LON, edt } from './helpers.mjs';
 
 // 08:00 on Wednesday 15 July 2026 in Atlanta, which is 12:00 UTC.
@@ -291,9 +293,10 @@ describe('recorder', () => {
         assert.equal(group.headsign, 'Northside');
         // Four trips are under way in this direction in each copy at 08:00 and 08:02, three at
         // 08:04; two of them have a bus reporting each time.
-        assert.deepEqual(COUNTS.map(name => group[name]), [3, 3, 3, 0, 0, 0, 0, 11, 6],
+        assert.deepEqual(COUNTS.map(name => group[name]), [3, 3, 3, 0, 0, 0, 0, 11, 6, 0, 0],
             'seen 3, measured 3, all three "running together"; 11 trip-readings scheduled, 6 matched');
-        assert.deepEqual(group.periods.am, [3, 3, 3, 0, 0, 0, 0, 11, 6], '08:00 is in the morning peak');
+        assert.deepEqual(group.periods.am, [3, 3, 3, 0, 0, 0, 0, 11, 6, 0, 0], '08:00 is in the morning peak');
+        assert.equal(day.method, METHOD);
         assert.equal(day.network.problems, 3);
         assert.equal(day.network.even, 0);
     });
@@ -323,7 +326,7 @@ describe('recorder', () => {
         const recorder = new Recorder(newTimetable());
         recorder.addHour(HOUR, [{ atSeconds: T0, bytes: encodeFeed(T0, [bus('101', 1010, 4000, T0 - 5)]) }]);
         const day = recorder.days.get('2026-07-15');
-        assert.deepEqual(COUNTS.map(name => day.groups['X:0'][name]), [1, 0, 0, 0, 0, 0, 0, 4, 1]);
+        assert.deepEqual(COUNTS.map(name => day.groups['X:0'][name]), [1, 0, 0, 0, 0, 0, 0, 4, 1, 0, 0]);
         assert.equal(day.network.measured, 0);
         assert.equal(day.network.even, 0);
     });
@@ -363,9 +366,152 @@ describe('recorder', () => {
 
     test('a day survives being written out and read back', () => {
         const recorder = new Recorder(newTimetable());
-        recorder.addHour(HOUR, bunchedCopies(2));
+        recorder.addHour(HOUR, bunchedCopies(WATCHED_COPIES));
         const day = recorder.days.get('2026-07-15');
         assert.deepEqual(JSON.parse(serialiseDay(day)), JSON.parse(JSON.stringify(day)));
+        assert.deepEqual([...unpackIds(day.seenTrips[HOUR])].sort(), ['1010', '1011']);
+    });
+
+    test('a run that starts cold is shown the copies before, so a parked bus is not a bunch', () => {
+        // 'old' is listed under the 06:00 trip, which finished ninety minutes ago, and has not
+        // moved. The other two are 3,000 m apart, exactly as scheduled.
+        const copyAt = t => ({
+            atSeconds: t,
+            bytes: encodeFeed(t, [bus('old', 1000, 4000, t - 5),
+                bus('behind', 1011, 4200 + (t - T0) * 5, t - 5), bus('ahead', 1010, 7200 + (t - T0) * 5, t - 5)])
+        });
+        const cold = new Recorder(newTimetable());
+        cold.addHour(HOUR, [copyAt(T0)]);
+        assert.equal(cold.days.get('2026-07-15').groups['X:0'].together, 1, 'nothing to judge it against: it counts');
+
+        const warm = new Recorder(newTimetable());
+        warm.warmUp([copyAt(T0 - 240), copyAt(T0 - 120)]);
+        warm.addHour(HOUR, [copyAt(T0)]);
+        const group = warm.days.get('2026-07-15').groups['X:0'];
+        assert.deepEqual([group.together, group.even], [0, 1]);
+        assert.equal(warm.days.get('2026-07-15').network.copies, 1, 'the copies shown first are not counted');
+        assert.equal(warm.days.get('2026-07-15').network.setAside, 1);
+        assert.equal(warm.days.get('2026-07-15').network.running, 2);
+    });
+});
+
+describe('scheduled trips, one by one', () => {
+    // Northbound trips leave every ten minutes and take 33 minutes 20 seconds: trip 1012 at
+    // 08:00, 1015 at 08:30, 1018 at 09:00. Three hours are recorded, 08:00 to 11:00.
+    const HOURS = ['2026-07-15T12', '2026-07-15T13', '2026-07-15T14'];
+
+    /** An hour properly watched: twelve copies, five minutes apart, each with one bus on `tripId`. */
+    const watched = (from, tripId) => Array.from({ length: 12 }, (_, i) => {
+        const t = from + i * 300;
+        return { atSeconds: t, bytes: encodeFeed(t, [bus('101', tripId, 2000 + i * 500, t - 5)]) };
+    });
+
+    /** 08:00 to 11:00 on the 15th, or the same hours `day` days later. */
+    function threeHours(recorder, { day = 0, trips = [1010, 1015, 1018], middle = null } = {}) {
+        const t = T0 + day * 86400;
+        const hours = HOURS.map(hour => hour.replace('-15T', '-' + (15 + day) + 'T'));
+        recorder.addHour(hours[0], watched(t, trips[0]));
+        recorder.addHour(hours[1], middle || watched(t + 3600, trips[1]));       // from 09:00: the 08:30 trip
+        recorder.addHour(hours[2], watched(t + 7200, trips[2]));                 // from 10:00: still on the 09:00 trip
+        return hours;
+    }
+
+    test('a trip is counted once its whole run is in the record, and seen if any bus ever reported it', () => {
+        const recorder = new Recorder(newTimetable());
+        threeHours(recorder);
+        const day = recorder.days.get('2026-07-15');
+
+        // Due to finish between 08:00 and 09:00 and to start no earlier than 08:00: the 08:00,
+        // 08:10 and 08:20. Due to finish between 09:00 and 10:00: the six from 08:30 to 09:20.
+        // The hour from 10:00 is not counted yet - a late bus may still turn up in the next.
+        assert.deepEqual(day.tripHours, HOURS.slice(0, 2));
+        const north = day.groups['X:0'];
+        assert.equal(north.tripsDue, 9);
+        assert.equal(north.tripsSeen, 2, 'the 08:30, seen while it ran, and the 09:00, seen only after it was due in');
+        // By the middle of its run: the five that leave from 08:00 to 08:40 are in the morning
+        // peak, and the 08:50, whose middle is 09:06, is not. By start it would be 6 and 3.
+        assert.deepEqual([north.periods.am[9], north.periods.midday[9]], [5, 4]);
+        assert.deepEqual([north.periods.am[10], north.periods.midday[10]], [1, 1]);
+        assert.deepEqual([day.groups['X:1'].tripsDue, day.groups['X:1'].tripsSeen], [9, 0]);
+        assert.deepEqual([day.network.tripsDue, day.network.tripsSeen], [18, 2]);
+    });
+
+    test('the 07:40 trip, seen at 08:00, is not counted: the record did not cover its start', () => {
+        const recorder = new Recorder(newTimetable());
+        threeHours(recorder);
+        const day = recorder.days.get('2026-07-15');
+        assert.ok(unpackIds(day.seenTrips[HOURS[0]]).has('1010'), 'it was seen');
+        assert.equal(day.groups['X:0'].tripsSeen, 2, 'and is not among the trips counted');
+    });
+
+    test('yesterday\'s sighting does not vouch for today\'s trip of the same number', () => {
+        const recorder = new Recorder(newTimetable());
+        threeHours(recorder);
+        // Thursday, the same three hours, and the only bus out is on a trip that is not due.
+        threeHours(recorder, { day: 1, trips: [1010, 1010, 1010] });
+        const thursday = recorder.days.get('2026-07-16');
+        assert.deepEqual([thursday.groups['X:0'].tripsDue, thursday.groups['X:0'].tripsSeen], [9, 0]);
+    });
+
+    test('an hour with a hole where its copies should be is not held against the feed', () => {
+        // The middle hour has three copies where there should be thirty: MARTA was not answering.
+        // No trip that ran through it is counted, for or against.
+        const recorder = new Recorder(newTimetable());
+        const hours = threeHours(recorder, { middle: watched(T0 + 3600, 1015).slice(0, 3) });
+        const day = recorder.days.get('2026-07-15');
+        assert.deepEqual(day.hours, hours, 'the hour is in the record, and its readings count');
+        assert.equal(day.seenTrips[hours[1]], undefined, 'but it was not watched closely enough to say a trip was not there');
+        assert.equal(day.network.tripsDue, 0);
+        assert.equal(day.groups['X:0'].tripsDue, 0);
+    });
+
+    test('an hour is only ever counted once, however the hours arrive', () => {
+        const recorder = new Recorder(newTimetable());
+        threeHours(recorder);
+        const before = JSON.stringify(recorder.days.get('2026-07-15'));
+        recorder.settleTrips(HOURS[0]);
+        recorder.settleTrips(HOURS[1]);
+        recorder.settleTrips('2026-07-15T09');          // never recorded
+        assert.equal(JSON.stringify(recorder.days.get('2026-07-15')), before);
+    });
+
+    test('a day counted an older way is neither added to nor given trip counts', () => {
+        // Tuesday was counted by an earlier method and could not be counted again. Wednesday's
+        // first hour would otherwise settle Tuesday's last.
+        const tuesday = { v: 1, date: '2026-07-14', minutesPerCopy: 2, hours: ['2026-07-15T02', '2026-07-15T03'],
+            skipped: {}, network: { copies: 60 }, periods: {}, groups: {} };
+        const recorder = new Recorder(newTimetable(), new Map([['2026-07-14', tuesday]]));
+        const before = JSON.stringify(tuesday);
+        const midnight = T0 - 8 * 3600;
+        recorder.addHour('2026-07-15T04', watched(midnight, 1110));
+        recorder.addHour('2026-07-15T05', watched(midnight + 3600, 1110));
+        assert.equal(recorder.addHour('2026-07-15T01', watched(midnight - 3 * 3600, 1100)), false, 'an hour of Tuesday\'s is refused');
+        assert.equal(JSON.stringify(tuesday), before);
+        assert.ok(!recorder.touched.has('2026-07-14'));
+        // Due in between midnight and 1 AM: the six that left from 23:30 to 00:20, each way.
+        // Only the three that left after midnight are counted. The hour the others started in
+        // is Tuesday's, and was not watched by this method.
+        assert.equal(recorder.days.get('2026-07-15').network.tripsDue, 6);
+    });
+
+    test('a service day is counted from twelve hours before noon, which is not always midnight', () => {
+        assert.equal(new Date(serviceDayStartMs('20260715')).toISOString(), '2026-07-15T04:00:00.000Z', 'midnight, daylight time');
+        assert.equal(new Date(serviceDayStartMs('20261102')).toISOString(), '2026-11-02T05:00:00.000Z', 'midnight, standard time');
+        // The clocks go back at 2 AM on 1 November 2026. Noon is 17:00 UTC, so the day's times
+        // count from 05:00 UTC, an hour after the wall clock's midnight: "01:30:00" in the
+        // timetable is the second 1:30 AM, once, and not both.
+        assert.equal(new Date(serviceDayStartMs('20261101')).toISOString(), '2026-11-01T05:00:00.000Z');
+        // And forward at 2 AM on 14 March 2027: counted from 11 PM the evening before.
+        assert.equal(new Date(serviceDayStartMs('20270314')).toISOString(), '2027-03-14T04:00:00.000Z');
+    });
+
+    test('trip ids are written compactly and read back exactly', () => {
+        assert.deepEqual(packIds(new Set(['11715033', '11715026', '11715035'])), [11715026, 7, 2]);
+        assert.deepEqual([...unpackIds([11715026, 7, 2])], ['11715026', '11715033', '11715035']);
+        assert.deepEqual(packIds(['B-7', '0042', '12']), ['0042', '12', 'B-7'], 'anything not a plain number is kept as it is');
+        assert.deepEqual([...unpackIds(['0042', '12', 'B-7'])], ['0042', '12', 'B-7']);
+        assert.deepEqual([...unpackIds(undefined)], []);
+        assert.deepEqual(packIds(new Set()), []);
     });
 });
 
@@ -414,6 +560,12 @@ describe('record tools, end to end', () => {
     const build = now => run('tools/history/build.mjs', ['--out', join(dir, 'record'), '--data', join(dir, 'data'),
         '--from-dir', join(dir, 'archive'), '--now', now]);
 
+    /** The record as an earlier version left it: no method, and numbers nobody would trust. */
+    const oldDay = (date, hours) => ({ v: 1, date, minutesPerCopy: 2, hours, skipped: {}, network: { copies: 99 },
+        periods: {}, groups: { 'X:0': { route: 'X', direction: 0, headsign: 'Northside', together: 99, periods: {} } } });
+    const dayFile = date => join(dir, 'record', 'days', date + '.json');
+    const lastHour = () => JSON.parse(readFileSync(join(dir, 'record', 'state.json'), 'utf8')).lastHour;
+
     test('build writes the day, remembers how far it got, and a second run adds nothing', () => {
         const said = build('2026-07-15T14:30:00Z');
         assert.match(said, /1 had copies \(4 in all\)/);
@@ -446,10 +598,12 @@ describe('record tools, end to end', () => {
         assert.equal(history.days[0].scheduled, 8 + 8 + 6 + 6);
         const route = history.routes.find(r => r.group === 'X:0');
         assert.equal(history.routes.length, 2);
-        assert.deepEqual(route.last7, [4, 4, 4, 0, 0, 0, 0, 14, 8]);
-        assert.deepEqual(route.periods28.am, [4, 4, 4, 0, 0, 0, 0, 14, 8]);
+        assert.deepEqual(route.last7, [4, 4, 4, 0, 0, 0, 0, 14, 8, 0, 0]);
+        assert.deepEqual(route.periods28.am, [4, 4, 4, 0, 0, 0, 0, 14, 8, 0, 0]);
         assert.deepEqual(route.dayTypes28.weekday, route.last28, '15 July 2026 is a Wednesday');
-        assert.deepEqual(route.dayTypes28.sunday, [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert.deepEqual(route.dayTypes28.sunday, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert.equal(history.method, METHOD);
+        assert.deepEqual(history.olderMethod, []);
         assert.deepEqual(history.weeks, ['2026-07-13'], 'weeks are named by their Monday');
         assert.deepEqual(route.weeks, [route.last28]);
         assert.equal(route.headwayMinutes, 10);
@@ -461,12 +615,109 @@ describe('record tools, end to end', () => {
         // The other direction had trips scheduled and no bus reporting at all. It is in the
         // record, with nothing seen and nothing matched - not missing from it.
         const silent = history.routes.find(r => r.group === 'X:1');
-        assert.deepEqual(silent.last28, [0, 0, 0, 0, 0, 0, 0, 14, 0]);
+        assert.deepEqual(silent.last28, [0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0]);
         assert.equal(silent.frequent, false, 'never judged, so how often it runs was never sampled');
         assert.deepEqual(history.counts, COUNTS);
 
         run('tools/history/rollup.mjs', [join(dir, 'nothing-here'), out]);
         const empty = JSON.parse(readFileSync(out, 'utf8'));
         assert.deepEqual([empty.days, empty.routes, empty.from], [[], [], null]);
+    });
+
+    test('a day counted the old way is counted again while its copies can still be had', () => {
+        // The record as an earlier version left it: no method, and numbers nobody would trust.
+        mkdirSync(join(dir, 'record', 'days'), { recursive: true });
+        const old = { v: 1, date: '2026-07-15', minutesPerCopy: 2, hours: [HOUR], skipped: {}, network: { copies: 99 },
+            periods: {}, groups: { 'X:0': { route: 'X', direction: 0, headsign: 'Northside', together: 99, periods: {} } } };
+        writeFileSync(join(dir, 'record', 'days', '2026-07-15.json'), JSON.stringify(old));
+        writeFileSync(join(dir, 'record', 'state.json'), JSON.stringify({ v: 1, lastHour: '2026-07-15T13' }));
+
+        assert.match(build('2026-07-15T14:30:00Z'), /Counting again, by method \d+: 2026-07-15\./);
+        const day = JSON.parse(readFileSync(join(dir, 'record', 'days', '2026-07-15.json'), 'utf8'));
+        assert.equal(day.method, METHOD);
+        assert.equal(day.groups['X:0'].together, 4);
+        assert.equal(day.network.copies, 4);
+        assert.equal(JSON.parse(readFileSync(join(dir, 'record', 'state.json'), 'utf8')).lastHour, '2026-07-15T13');
+    });
+
+    test('if the relay cannot be reached, the old count stays until the new one can be made', () => {
+        mkdirSync(join(dir, 'record', 'days'), { recursive: true });
+        const old = oldDay('2026-07-15', [HOUR]);
+        writeFileSync(dayFile('2026-07-15'), JSON.stringify(old));
+        writeFileSync(join(dir, 'record', 'state.json'), JSON.stringify({ v: 1, lastHour: '2026-07-15T13' }));
+
+        // Nothing is listening there.
+        const said = run('tools/history/build.mjs', ['--out', join(dir, 'record'), '--data', join(dir, 'data'),
+            '--relay', 'http://127.0.0.1:9', '--retry-ms', '1', '--now', '2026-07-15T14:30:00Z']);
+        assert.match(said, /Counting again/);
+        assert.match(said, /Looked at 0 hours/);
+        assert.deepEqual(JSON.parse(readFileSync(dayFile('2026-07-15'), 'utf8')), old, 'the old file is still there, untouched');
+        assert.equal(lastHour(), '2026-07-15T11', 'and the record knows it has to go back to noon');
+
+        build('2026-07-15T14:30:00Z');
+        assert.equal(JSON.parse(readFileSync(dayFile('2026-07-15'), 'utf8')).groups['X:0'].together, 4);
+        assert.equal(lastHour(), '2026-07-15T13');
+    });
+
+    test('a day whose copies have gone by the time it is counted again is dropped, once', () => {
+        mkdirSync(join(dir, 'record', 'days'), { recursive: true });
+        writeFileSync(dayFile('2026-07-14'), JSON.stringify(oldDay('2026-07-14', ['2026-07-14T12'])));
+        writeFileSync(join(dir, 'record', 'state.json'), JSON.stringify({ v: 1, lastHour: '2026-07-15T11' }));
+
+        assert.match(build('2026-07-15T14:30:00Z'), /Counting again, by method \d+: 2026-07-14\./);
+        assert.throws(() => readFileSync(dayFile('2026-07-14')), /ENOENT/);
+        assert.doesNotMatch(build('2026-07-15T15:30:00Z'), /Counting again/);
+    });
+
+    test('an old day that is kept is not touched by the day after it being counted again', () => {
+        // The 25th began before the relay's oldest copies, so it stays as it was. The 26th began
+        // after, so it is counted again - and its first hour comes straight after the 25th's last.
+        mkdirSync(join(dir, 'record', 'days'), { recursive: true });
+        const kept = oldDay('2026-06-25', ['2026-06-25T12', '2026-06-26T03']);
+        writeFileSync(dayFile('2026-06-25'), JSON.stringify(kept));
+        writeFileSync(dayFile('2026-06-26'), JSON.stringify(oldDay('2026-06-26', ['2026-06-26T04'])));
+        const t = Date.parse('2026-06-26T04:00:00Z') / 1000;
+        writeFileSync(join(dir, 'archive', '2026-06-26T04.bin'),
+            encodeBundle([{ atSeconds: t, bytes: encodeFeed(t, [bus('101', 1110, 4000, t - 5)]) }]));
+
+        assert.match(build('2026-07-15T14:30:00Z'), /Counting again, by method \d+: 2026-06-26\./);
+        assert.deepEqual(JSON.parse(readFileSync(dayFile('2026-06-25'), 'utf8')), kept);
+        const again = JSON.parse(readFileSync(dayFile('2026-06-26'), 'utf8'));
+        assert.deepEqual([again.method, again.network.copies], [METHOD, 1]);
+    });
+
+    test('an hour the timetable does not cover waits a few days for one that does, then is given up', () => {
+        // The invented timetable ends on 31 December 2026.
+        const t = Date.parse('2027-01-05T12:00:00Z') / 1000;
+        writeFileSync(join(dir, 'archive', '2027-01-05T12.bin'),
+            encodeBundle([{ atSeconds: t, bytes: encodeFeed(t, [bus('101', 1010, 4000, t - 5)]) }]));
+        mkdirSync(join(dir, 'record'), { recursive: true });
+        writeFileSync(join(dir, 'record', 'state.json'), JSON.stringify({ v: 1, lastHour: '2027-01-05T10' }));
+
+        assert.match(build('2027-01-05T14:30:00Z'), /Looked at 1 hours; 0 had copies/);
+        assert.equal(lastHour(), '2027-01-05T11', 'it stops at the hour it cannot judge and leaves it for later');
+
+        assert.match(build('2027-01-09T14:30:00Z'), /1 fell outside the timetable/);
+        assert.equal(lastHour(), '2027-01-09T13');
+    });
+
+    test('one too old to count again is kept as it was, published, and left out of every total', () => {
+        mkdirSync(join(dir, 'record', 'days'), { recursive: true });
+        const old = { v: 1, date: '2026-06-10', minutesPerCopy: 2, hours: ['2026-06-10T12'], skipped: {},
+            network: { copies: 30, measured: 10, even: 10 }, periods: {},
+            groups: { 'X:0': { route: 'X', direction: 0, headsign: 'Northside', seen: 30, measured: 10, even: 10, periods: {} } } };
+        const oldFile = join(dir, 'record', 'days', '2026-06-10.json');
+        writeFileSync(oldFile, JSON.stringify(old));
+
+        assert.doesNotMatch(build('2026-07-15T14:30:00Z'), /Counting again/);
+        assert.deepEqual(JSON.parse(readFileSync(oldFile, 'utf8')), old, 'the relay threw its copies away two weeks ago');
+
+        const out = join(dir, 'history.json');
+        run('tools/history/rollup.mjs', [join(dir, 'record'), out, join(dir, 'days-out')]);
+        const history = JSON.parse(readFileSync(out, 'utf8'));
+        assert.deepEqual(history.olderMethod, ['2026-06-10']);
+        assert.deepEqual(history.days.map(day => day.date), ['2026-07-15']);
+        assert.equal(history.routes.find(r => r.group === 'X:0').last28[4], 0, 'its ten "even" readings are not added in');
+        assert.deepEqual(JSON.parse(readFileSync(join(dir, 'days-out', 'index.json'), 'utf8')).days, ['2026-06-10', '2026-07-15']);
     });
 });

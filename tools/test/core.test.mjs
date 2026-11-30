@@ -224,6 +224,30 @@ describe('timetable', () => {
     });
 });
 
+describe('where now stands against a trip', () => {
+    const { shapesJson, timetableJson } = tinyFeed();
+    const timetable = new Timetable(timetableJson, decodeShapes(shapesJson));
+    const at = (hours, minutes = 0) => ({ secondsOfDay: hours * 3600 + minutes * 60 });
+
+    test('running, not yet due out, and long finished', () => {
+        assert.deepEqual(timetable.tripTiming('1010', at(8)), { beforeStart: 0, afterEnd: 0, fraction: 0.6 },
+            '07:40 to 08:13:20, so 1,200 of its 2,000 seconds have gone');
+        assert.deepEqual(timetable.tripTiming('1013', at(8)), { beforeStart: 600, afterEnd: 0, fraction: 0 }, 'leaves at 08:10');
+        assert.deepEqual(timetable.tripTiming('1000', at(8)), { beforeStart: 0, afterEnd: 5200, fraction: 1 }, 'due in at 06:33:20');
+    });
+
+    test('a trip written past midnight is read on the day before', () => {
+        // The last weekday trip is written as 25:00 to 25:33:20. At 00:50 it is ten minutes off.
+        assert.deepEqual(timetable.tripTiming('1114', at(0, 50)), { beforeStart: 600, afterEnd: 0, fraction: 0 });
+        assert.deepEqual(timetable.tripTiming('1114', at(1, 10)), { beforeStart: 0, afterEnd: 0, fraction: 0.3 });
+    });
+
+    test('a trip the timetable has never heard of has no times', () => {
+        assert.equal(timetable.tripTiming('424242', at(8)), null);
+        assert.equal(timetable.tripTiming(null, at(8)), null);
+    });
+});
+
 describe('gaps', () => {
     const sighting = (vehicleId, distanceMetres, timestampMs, shapeLengthMetres) =>
         ({ vehicleId, distanceMetres, timestampMs, shapeLengthMetres });

@@ -91,14 +91,14 @@
       </figure>
       <figure class="figure">
         <div class="bars" id="chart-reporting"></div>
-        <figcaption><b>Figure 2.</b> Of the trips the timetable had under way, the share that had
-          a bus reporting in MARTA's feed.</figcaption>
+        <figcaption><b>Figure 2.</b> Of the scheduled trips the record covers, the share that a
+          bus reported in MARTA's feed at any point.</figcaption>
       </figure>
     </div>
     <details class="tableview">
       <summary>Show both as a table</summary>
       <table class="plain" id="days-table">
-        <thead><tr><th>Day</th><th>Hours recorded</th><th>Evenly spaced</th><th>Readings judged</th><th>Trips with a bus reporting</th></tr></thead>
+        <thead><tr><th>Day</th><th>Hours recorded</th><th>Evenly spaced</th><th>Readings judged</th><th>Scheduled trips seen in the feed</th></tr></thead>
         <tbody></tbody>
       </table>
     </details>
@@ -113,7 +113,7 @@
             <legend>Show</legend>
             <label><input type="radio" name="when" value="close" checked><span>Bunched</span></label>
             <label><input type="radio" name="when" value="far"><span>Gapped</span></label>
-            <label><input type="radio" name="when" value="reporting"><span>Trips reporting</span></label>
+            <label><input type="radio" name="when" value="reporting"><span>Trips seen</span></label>
           </fieldset>
         </div>
         <table class="grid" id="when-grid"></table>
@@ -177,7 +177,7 @@
         <span role="columnheader" class="num">Bunched</span>
         <span role="columnheader" class="num">Even</span>
         <span role="columnheader" class="num">Gapped</span>
-        <span role="columnheader" class="num">Reporting</span>
+        <span role="columnheader" class="num">Trips seen</span>
         <span role="columnheader" class="num">Judged</span>
       </div>
       <div id="ledger-rows"></div>
@@ -195,14 +195,24 @@
       <li><b>Shares are of judged time only.</b> A route is judged when it has two buses out in
           the same direction and a timetable to compare them with. Time it could not be judged
           is left out, not counted as fine.</li>
+      <li><b>The closest pair decides.</b> A direction is evenly spaced when its closest pair of
+          buses is about the scheduled distance apart, and gapped only when even its closest pair
+          is far apart. A direction with one tight pair and one long gap is counted once, as
+          bunched. So the bunched figure is the firm one: two buses seen close together were
+          close together.</li>
+      <li><b>Only buses running their trip are measured.</b> MARTA's feed goes on listing a bus
+          under a trip it has finished. A bus standing at either end of its route outside that
+          trip's scheduled times, standing still anywhere once the trip is more than five minutes
+          over, or travelling backwards along the route is left out of the gaps.</li>
       <li><b>A long gap may be a bus that is not reporting.</b> Figure 2 is the share of scheduled
-          trips that had a bus in the feed. A bus missing from the feed and a bus missing from the
+          trips that appeared in the feed. A bus missing from the feed and a bus missing from the
           road look the same here.</li>
-      <li><b>&ldquo;Reporting&rdquo; is the share of the timetable that showed up.</b> For every
-          reading, the trips the timetable had under way on a route are counted, and so are the
-          ones with a bus in the feed. It is the same idea as the &ldquo;service delivered&rdquo;
-          figure other agencies publish, with one difference: a bus that ran without reporting
-          counts here as missing.</li>
+      <li><b>&ldquo;Trips seen&rdquo; is the share of the timetable that showed up.</b> A scheduled
+          trip counts as seen if any bus reported it at any point from an hour before it was due
+          to start to an hour after it was due to finish. Trips the record only partly covers are
+          left out. It is the measure used to count &ldquo;ghost buses&rdquo; elsewhere, with the
+          same limit: a bus that ran without reporting and a trip that did not run both count as
+          not seen, and the record cannot tell which it was.</li>
       <li><b>&ldquo;Frequent&rdquo; comes from the timetable.</b> A direction is called frequent
           when, averaged over the moments it was being judged, it was scheduled every 15 minutes
           or better.</li>

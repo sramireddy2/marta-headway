@@ -96,6 +96,16 @@ jobs:
             mkdir -p history-data
           fi
 
+      # The record on the history branch can be behind this code: by a few hours, or - after a
+      # change to the way of counting - by every day counted the old way, which the rollup leaves
+      # out of the totals. Counting here as well means the site never publishes an emptier record
+      # than the relay's copies allow. Nothing from this job is saved; history.yml keeps the
+      # record. If the relay cannot be reached the record is published as it stands.
+      - name: Bring the record up to date
+        run: >
+          node tools/history/build.mjs --out history-data
+          || echo "::warning::The record could not be brought up to date; publishing it as it stands."
+
       - name: Publish the record with the site
         run: node tools/history/rollup.mjs history-data site/data/history.json site/data/days
 

@@ -17,15 +17,50 @@
 
 import { project, projectNear } from './geometry.js';
 import { agencyClock } from './timetable.js';
-import { computeGaps, compareToSchedule, statusFromRatio, median } from './gaps.js';
+import {
+    computeGaps, compareToSchedule, statusFromRatio, median,
+    STATIONARY_THRESHOLD_METRES, TERMINAL_ZONE_METRES
+} from './gaps.js';
 import { AlertTracker } from './episodes.js';
 import { SharedPaths, pointAt } from './shared.js';
 
 /** Beyond this the bus is not on the route it is signed for - usually deadheading to a garage. */
 export const MAX_CROSS_TRACK_METRES = 150.0;
 
-/** How much of each bus's recent track is kept, to tell "parked" from "moving". */
+/** How much of each bus's recent track decides whether it is "parked" or "moving" at a terminal. */
 export const TRACK_WINDOW_MS = 60_000;
+
+/** How much of each bus's track is kept at all: long enough to see the two things below. */
+export const KEEP_MS = 180_000;
+
+/**
+ * A bus that has not moved for this long, while the timetable says its trip is not running, is
+ * parked - wherever on the route it is.
+ *
+ * MARTA's feed keeps a bus under the trip it has finished until its next one begins, and the bus
+ * is not always within the 250 metres of the end of the line that the terminal rule looks at.
+ * Measured over the first 24 hours of the record: buses standing still outside their trip's times
+ * but further than that from either end were in the pair that decided the verdict in a third of
+ * all "running together" readings - route 78 read as bunched for 77% of a day because two buses
+ * were parked at East Point station, one of them under a trip that had ended two hours earlier.
+ */
+export const PARKED_AFTER_MS = 90_000;
+
+/**
+ * A trip is "not running" once it is this far past its scheduled last stop. Up to here a bus
+ * standing still mid-route may well be a late bus at a red light: in the same 24 hours, 4% of the
+ * mid-route buses inside their trip's times had not moved since the reading before, 7% of those
+ * up to five minutes past it, and 24% of those five to fifteen minutes past it.
+ */
+export const PARKED_GRACE_SECONDS = 5 * 60;
+
+/**
+ * A bus that has travelled this far BACKWARDS along the path it is signed for is not running
+ * that trip: it has finished and is heading back, still listed under the old trip. No bus in
+ * service reverses a hundred metres. Among buses inside their trip's times one reading in a
+ * hundred moves backwards at all; among those 15 to 30 minutes past it, four in ten.
+ */
+export const REVERSING_METRES = 100.0;
 
 /**
  * A bus counts towards its route's gaps only if its GPS fix is this recent.
@@ -48,17 +83,29 @@ export const ALERT_LINGER_MS = 3 * 60_000;
 const MAX_SPEED_MPS = 30;
 const MIN_HINT_WINDOW_METRES = 400;
 
+/**
+ * The first time a bus is seen on a trip there is no earlier position to say which pass of a
+ * street it is on, so the timetable is asked where the trip is meant to be, and the stretch this
+ * far either side of that - or a quarter of the path, if that is longer - is preferred. Two
+ * readings count as the same street when they are within SAME_STREET_METRES of each other in how
+ * far the bus is from them.
+ */
+const FIRST_FIX_WINDOW_METRES = 1500;
+const SAME_STREET_METRES = 40;
+
 export class HeadwayEngine {
     /**
      * @param {import('./timetable.js').Timetable} timetable
-     * @param {{trackWindowMs?: number}} [options] trackWindowMs: how much of each bus's recent
-     *        track is kept. The live page reads the feed every 20 seconds and keeps a minute. A
-     *        replay of archived copies taken two minutes apart needs longer, or every bus would
-     *        have a single sighting and look parked.
+     * @param {{trackWindowMs?: number, keepMs?: number}} [options] trackWindowMs: how much of
+     *        each bus's recent track decides whether it is moving. The live page reads the feed
+     *        every 20 seconds and looks at a minute. A replay of archived copies taken two minutes
+     *        apart needs longer, or every bus would have a single sighting and look parked.
+     *        keepMs: how much of the track is kept at all, never less than trackWindowMs.
      */
     constructor(timetable, options = {}) {
         this.timetable = timetable;
         this.trackWindowMs = options.trackWindowMs || TRACK_WINDOW_MS;
+        this.keepMs = Math.max(this.trackWindowMs, options.keepMs || KEEP_MS);
         this.vehicles = new Map();      // vehicleId -> state
         this.alerts = new AlertTracker();
         this.sharedPaths = new SharedPaths();
@@ -122,20 +169,31 @@ export class HeadwayEngine {
         const state = { bus, route, pattern: null, track: [], offRoute: false };
         if (!pattern) return state;
 
-        const sameTrip = existing && existing.pattern === pattern && existing.track.length;
+        // The same bus on the same trip, seen recently enough for where it was to say anything
+        // about where it is. A new trip starts a new track even on the same path: a bus that
+        // has driven back to the start and set off again has not "reversed" on the new trip,
+        // and where it was at the far end is the wrong place to start looking for it.
+        const last = existing && existing.track.length ? existing.track[existing.track.length - 1] : null;
+        const sameTrip = last !== null && existing.pattern === pattern
+            && String(existing.bus.tripId) === String(bus.tripId)
+            && bus.timestampMs - last.timestampMs <= VEHICLE_TTL_MS;
         let projection = null;
         if (sameTrip) {
             // The bus's own last position narrows the search to the stretch it can have reached.
             // That removes the wrong answer on routes that pass one place twice.
-            const last = existing.track[existing.track.length - 1];
             const elapsedSeconds = Math.max(0, (bus.timestampMs - last.timestampMs) / 1000);
-            const window = Math.max(MIN_HINT_WINDOW_METRES, elapsedSeconds * MAX_SPEED_MPS);
+            // A bus on a trip goes forwards, so the search reaches as far ahead as it could have
+            // driven and only a little way back. Looking as far behind as ahead was harmless at
+            // 20 seconds a reading; at two minutes it is 3.6 km each way, which on route 67's
+            // 5.6 km loop takes in the other pass of the street the bus is on.
+            const ahead = Math.max(MIN_HINT_WINDOW_METRES, elapsedSeconds * MAX_SPEED_MPS);
+            const behind = MIN_HINT_WINDOW_METRES;
             projection = projectNear(pattern.shape, bus.latitude, bus.longitude,
-                last.distanceMetres, window);
+                last.distanceMetres + (ahead - behind) / 2, (ahead + behind) / 2);
             // A hint that leads somewhere implausible was a bad hint. Start again from scratch.
             if (projection.crossTrackMetres > MAX_CROSS_TRACK_METRES) projection = null;
         }
-        if (!projection) projection = project(pattern.shape, bus.latitude, bus.longitude);
+        if (!projection) projection = this.firstFix(pattern.shape, bus);
 
         state.pattern = pattern;
         if (projection.crossTrackMetres > MAX_CROSS_TRACK_METRES) {
@@ -144,14 +202,83 @@ export class HeadwayEngine {
         }
 
         const sighting = { distanceMetres: projection.distanceAlongRouteMetres, timestampMs: bus.timestampMs };
-        const cutoff = bus.timestampMs - this.trackWindowMs;
-        state.track = sameTrip ? existing.track.filter(s => s.timestampMs >= cutoff) : [];
+        if (sameTrip) {
+            // The sighting before this one is always kept, even when it is older than the rest
+            // of what is kept. The feed is not regular - archived copies are anything from one to
+            // four minutes apart - and a bus with a single sighting cannot be told from a parked
+            // one.
+            const cutoff = bus.timestampMs - this.keepMs;
+            const before = existing.track.length - 1;
+            state.track = existing.track.filter((s, i) => i === before || s.timestampMs >= cutoff);
+        }
         state.track.push(sighting);
         return state;
     }
 
+    /**
+     * Snaps a bus that has no earlier position on this trip.
+     *
+     * Nearest point on the whole path is right unless the path passes this place twice. MARTA's
+     * routes 187 and 67 go out and come back along the same road, so at the first stop the
+     * nearest point is as likely to be the last few metres of the path as the first few, and a
+     * bus setting off would be placed at the far end and then seen to travel backwards. Where
+     * the timetable says the trip should be by now settles it: if the path also passes this
+     * place near there, and that reading is as good a fit as the nearest one, that is the pass
+     * the bus is on.
+     */
+    firstFix(shape, bus) {
+        const nearest = project(shape, bus.latitude, bus.longitude);
+        if (nearest.crossTrackMetres > MAX_CROSS_TRACK_METRES) return nearest;
+        const timing = this.timetable.tripTiming(bus.tripId, agencyClock(bus.timestampMs));
+        if (!timing) return nearest;
+
+        const window = Math.max(FIRST_FIX_WINDOW_METRES, shape.length / 4);
+        const expected = projectNear(shape, bus.latitude, bus.longitude, timing.fraction * shape.length, window);
+        const anotherPass = Math.abs(expected.distanceAlongRouteMetres - nearest.distanceAlongRouteMetres) > MIN_HINT_WINDOW_METRES;
+        const asGood = expected.crossTrackMetres <= nearest.crossTrackMetres + SAME_STREET_METRES;
+        return anotherPass && asGood ? expected : nearest;
+    }
+
+    /**
+     * Why a bus is left out of its route's gaps although it is reporting, or null if it counts.
+     *
+     *   'waiting'    it is at one end of its path and the timetable does not have its trip running:
+     *                not yet due to leave, or already due to have arrived
+     *   'reversing'  it is travelling backwards along the path it is signed for
+     *   'parked'     it has not moved for a while, and the timetable does not have its trip running
+     *
+     * All three are a bus the feed lists under a trip it is not running at this moment. The
+     * terminal rule in computeGaps catches the commonest case, a bus standing still at the end of
+     * the line; these catch the rest. A bus at a terminal is rarely quite still - it pulls
+     * forward to its bay, turns round, moves up when the bus in front leaves - and each of those
+     * shuffles used to put it back in the gaps as a bus a few metres from its neighbour. See
+     * PARKED_AFTER_MS and REVERSING_METRES for what was measured.
+     */
+    setAside(state, clock) {
+        const track = state.track;
+        const newest = track[track.length - 1];
+        const timing = this.timetable.tripTiming(state.bus.tripId, clock);
+        const notRunning = timing && (timing.beforeStart > 0 || timing.afterEnd > 0);
+
+        const fromEnd = Math.min(newest.distanceMetres, state.pattern.shape.length - newest.distanceMetres);
+        if (notRunning && fromEnd <= TERMINAL_ZONE_METRES) return 'waiting';
+
+        if (track.length < 2) return null;
+        if (newest.distanceMetres - track[0].distanceMetres <= -REVERSING_METRES) return 'reversing';
+
+        let stillSince = newest.timestampMs;
+        for (let i = track.length - 2; i >= 0; i--) {
+            if (Math.abs(track[i].distanceMetres - newest.distanceMetres) >= STATIONARY_THRESHOLD_METRES) break;
+            stillSince = track[i].timestampMs;
+        }
+        if (newest.timestampMs - stillSince < PARKED_AFTER_MS) return null;
+        if (timing && (timing.beforeStart > 0 || timing.afterEnd > PARKED_GRACE_SECONDS)) return 'parked';
+        return null;
+    }
+
     /** One record per route-and-direction that has at least one bus reporting. */
     measure(now) {
+        const clock = agencyClock(now);
         const groups = new Map();       // group -> { pattern, sightings, headsigns }
         for (const [vehicleId, state] of this.vehicles) {
             if (!state.pattern || !state.track.length) continue;
@@ -162,28 +289,40 @@ export class HeadwayEngine {
             if (!group) {
                 groups.set(key, group = {
                     pattern: state.pattern, sightings: [], headsigns: new Map(),
-                    members: new Map(), paths: new Set()
-                });
-            }
-            group.members.set(vehicleId, state);
-            group.paths.add(state.pattern.shape.id);
-            for (const s of state.track) {
-                group.sightings.push({
-                    vehicleId,
-                    distanceMetres: s.distanceMetres,
-                    timestampMs: s.timestampMs,
-                    shapeLengthMetres: state.pattern.shape.length
+                    members: new Map(), paths: new Set(), length: 0, waiting: [], parked: [], reversing: []
                 });
             }
             const headsign = state.pattern.headsign;
             if (headsign) group.headsigns.set(headsign, (group.headsigns.get(headsign) || 0) + 1);
+            group.length = Math.max(group.length, state.pattern.shape.length);
+
+            // Listed under this trip but not running it: shown on the map, kept out of the gaps.
+            const aside = this.setAside(state, clock);
+            if (aside) {
+                group[aside].push(vehicleId);
+                continue;
+            }
+            group.members.set(vehicleId, state);
+            group.paths.add(state.pattern.shape.id);
+
+            // Whether it is moving is judged on its recent track, and always on at least the
+            // sighting before this one.
+            const track = state.track;
+            const cutoff = track[track.length - 1].timestampMs - this.trackWindowMs;
+            for (let i = 0; i < track.length; i++) {
+                if (track[i].timestampMs < cutoff && i < track.length - 2) continue;
+                group.sightings.push({
+                    vehicleId,
+                    distanceMetres: track[i].distanceMetres,
+                    timestampMs: track[i].timestampMs,
+                    shapeLengthMetres: state.pattern.shape.length
+                });
+            }
         }
 
-        const clock = agencyClock(now);
         const routes = [];
         for (const [key, group] of groups) {
-            let routeLength = 0;
-            for (const s of group.sightings) routeLength = Math.max(routeLength, s.shapeLengthMetres);
+            const routeLength = group.length;
 
             let gaps = computeGaps(group.sightings, routeLength);
             const scheduled = this.timetable.scheduledFor(key, clock);
@@ -205,7 +344,12 @@ export class HeadwayEngine {
                 headsign: mostCommon(group.headsigns),
                 routeLengthMetres: routeLength,
                 ...gaps,
-                ...comparison
+                ...comparison,
+                // Every bus left out of the gaps, for whatever reason, so the map can grey it;
+                // and the two lists that say why, beyond a break at the end of the line.
+                layoverVehicles: [...gaps.layoverVehicles, ...group.waiting, ...group.parked, ...group.reversing].sort(byText),
+                parkedVehicles: group.parked.sort(byText),
+                reversingVehicles: group.reversing.sort(byText)
             });
         }
         routes.sort((a, b) => a.headwayGroup < b.headwayGroup ? -1 : a.headwayGroup > b.headwayGroup ? 1 : 0);
@@ -377,6 +521,8 @@ function describe(state) {
         offRoute: state.offRoute
     };
 }
+
+const byText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 
 function mostCommon(counts) {
     let best = null;

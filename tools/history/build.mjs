@@ -14,20 +14,33 @@
  * number of times: an hour already in the record is never counted again, and an hour the relay
  * could not be reached for is left for the next run.
  *
+ * When the way of counting changes (METHOD in record.mjs), days counted the old way are counted
+ * again from the relay's copies, as far back as it still has them and the timetable still covers
+ * them. A day's old file stays where it is until its replacement is written, so a run that fails
+ * part-way loses nothing. Older days are left exactly as they are and the rollup keeps them out
+ * of the totals.
+ *
  * --from-dir reads <DIR>/<hour>.bin instead of asking the relay, and --now pretends it is some
  * other moment (an ISO time). Both are for trying it out locally and for the tests.
  */
-import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { decodeShapes, Timetable, agencyClock } from '../../site/core/timetable.js';
 import { decodeBundle } from '../../worker/bundle.js';
-import { Recorder, serialiseDay } from './record.mjs';
+import { Recorder, serialiseDay, METHOD } from './record.mjs';
 
 /** The relay keeps copies for three weeks; there is nothing older to ask for. */
 const KEPT_DAYS = 21;
 
 /** An hour is asked for once it has been over this long, so its last copy has been written. */
 const SETTLE_MS = 70 * 60_000;
+
+/**
+ * An hour the timetable does not cover is left for a later run for this long before it is given
+ * up on. On the morning MARTA's timetable changes, the site is still serving the old one for a
+ * few hours; those hours wait for the new one instead of being thrown away.
+ */
+const WAIT_FOR_TIMETABLE_MS = 3 * 24 * 3_600_000;
 
 const HOUR_MS = 3_600_000;
 
@@ -38,13 +51,14 @@ const HOUR_MS = 3_600_000;
 const FIRST_RUN_HOURS = 72;
 
 function options(argv) {
-    const out = { data: 'site/data', maxHours: KEPT_DAYS * 24 + 24 };
+    const out = { data: 'site/data', maxHours: KEPT_DAYS * 24 + 24, retryMs: 2000 };
     for (let i = 0; i < argv.length; i += 2) {
         const name = argv[i].replace(/^--/, '').replace(/-([a-z])/g, (_, c) => c.toUpperCase());
         out[name] = argv[i + 1];
     }
     if (!out.out) throw new Error('say where the record lives with --out');
     out.maxHours = Number(out.maxHours);
+    out.retryMs = Number(out.retryMs);
     return out;
 }
 
@@ -59,7 +73,7 @@ async function relayBase(given) {
 }
 
 /** @returns {Promise<Uint8Array|null|undefined>} the hour, null if nothing was recorded, undefined if unreachable */
-async function fetchHour(base, hour) {
+async function fetchHour(base, hour, retryMs) {
     for (let attempt = 1; attempt <= 3; attempt++) {
         try {
             const response = await fetch(base + '/archive/' + hour, { signal: AbortSignal.timeout(30_000) });
@@ -69,7 +83,7 @@ async function fetchHour(base, hour) {
         } catch (error) {
             console.warn(hour + ': ' + error.message + ' (attempt ' + attempt + ')');
         }
-        await new Promise(resolve => setTimeout(resolve, attempt * 2000));
+        await new Promise(resolve => setTimeout(resolve, attempt * retryMs));
     }
     return undefined;
 }
@@ -96,33 +110,71 @@ async function main() {
         const day = JSON.parse(readFileSync(join(daysDir, name), 'utf8'));
         days.set(day.date, day);
     }
-    const recorder = new Recorder(timetable, days);
-
     const now = opts.now ? Date.parse(opts.now) : Date.now();
     const lastSettled = Math.floor((now - SETTLE_MS) / HOUR_MS) * HOUR_MS;
     let next = state.lastHour
         ? Date.parse(state.lastHour + ':00:00Z') + HOUR_MS
         : Math.floor((now - FIRST_RUN_HOURS * HOUR_MS) / HOUR_MS) * HOUR_MS;
-    // If the record fell further behind than the relay keeps copies, those hours are gone.
-    next = Math.max(next, lastSettled - (opts.maxHours - 1) * HOUR_MS);
 
+    // If the record fell further behind than the relay keeps copies, those hours are gone.
+    const earliest = lastSettled - (opts.maxHours - 1) * HOUR_MS;
+
+    // Days counted an older way are counted again, if every copy they were made from can still
+    // be had: the relay keeps them three weeks, less a day here so none expires half-way through.
+    // Such a day is forgotten here but its file is left alone: it is replaced when the new count
+    // is written, and only then. The record's place is moved back at once, so that a run which
+    // stops before it gets there leaves the next one knowing where to start.
+    const oldestKept = Math.max(now - (KEPT_DAYS - 1) * 24 * HOUR_MS, earliest);
+    const recounted = [];
+    for (const [date, day] of [...days].sort()) {
+        if ((day.method || 1) === METHOD || !day.hours.length) continue;
+        const first = Date.parse(day.hours[0] + ':00:00Z');
+        if (first < oldestKept || !timetable.covers(date.replace(/-/g, ''))) continue;
+        days.delete(date);
+        recounted.push({ date, lastHour: day.hours[day.hours.length - 1] });
+        if (first < next) {
+            next = first;
+            state.lastHour = hourKey(first - HOUR_MS);
+        }
+    }
+    if (recounted.length) {
+        console.log('Counting again, by method ' + METHOD + ': ' + recounted.map(day => day.date).join(', ') + '.');
+    }
+    next = Math.max(next, earliest);
+
+    const recorder = new Recorder(timetable, days);
     const base = opts.fromDir ? null : await relayBase(opts.relay);
+    const hourBundle = hour => opts.fromDir ? readHourFile(opts.fromDir, hour) : fetchHour(base, hour, opts.retryMs);
     const tally = { hours: 0, withCopies: 0, copies: 0, noTimetable: 0 };
+
+    // Whether a bus is moving is judged against the copy before, so the engine is shown the end
+    // of the hour before the first one counted. Without it the first copy of every run would be
+    // judged cold.
+    if (next <= lastSettled) {
+        const before = await hourBundle(hourKey(next - HOUR_MS));
+        if (before) recorder.warmUp(decodeBundle(before).slice(-3));
+    }
 
     for (; next <= lastSettled; next += HOUR_MS) {
         const hour = hourKey(next);
-        const bundle = opts.fromDir ? readHourFile(opts.fromDir, hour) : await fetchHour(base, hour);
+        const bundle = await hourBundle(hour);
         if (bundle === undefined) {
             console.warn('Stopping at ' + hour + ': the relay could not be reached. The next run picks up here.');
+            break;
+        }
+        // Judged against a timetable that was not in force that day, every verdict would be
+        // wrong. Such an hour waits a few days for the site to be serving the right timetable;
+        // after that it is left out of the record and said so, not guessed at.
+        const covered = !bundle || timetable.covers(agencyClock(next).dateKey);
+        if (!covered && now - next < WAIT_FOR_TIMETABLE_MS) {
+            console.warn('Stopping at ' + hour + ': the timetable the site is serving does not cover that day yet. '
+                + 'The next run picks up here.');
             break;
         }
         tally.hours++;
         state.lastHour = hour;
         if (!bundle) continue;
-
-        // Judged against a timetable that was not in force that day, every verdict would be
-        // wrong. Those hours are left out of the record and said so, not guessed at.
-        if (!timetable.covers(agencyClock(next).dateKey)) {
+        if (!covered) {
             tally.noTimetable++;
             continue;
         }
@@ -135,6 +187,11 @@ async function main() {
 
     for (const date of recorder.touched) {
         writeFileSync(join(daysDir, date + '.json'), serialiseDay(recorder.days.get(date)));
+    }
+    // A day that was to be counted again and turned out to have no copies left has nothing to
+    // replace it. Once the run has got past it, the old count goes: it cannot be made good.
+    for (const { date, lastHour } of recounted) {
+        if (!recorder.touched.has(date) && state.lastHour >= lastHour) unlinkSync(join(daysDir, date + '.json'));
     }
     writeFileSync(stateFile, JSON.stringify(state, null, 2) + '\n');
 

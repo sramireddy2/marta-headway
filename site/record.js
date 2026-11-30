@@ -7,7 +7,7 @@
  */
 import {
     rankRoutes, summarise, dayShares, totals, hoursOf, whereBunched, findings,
-    MIN_MEASURED, MIN_SCHEDULED
+    MIN_MEASURED, MIN_TRIPS
 } from './core/history.js';
 
 const $ = id => document.getElementById(id);
@@ -69,8 +69,9 @@ function renderHead() {
     set('rec-updated', longDay.format(new Date(history.generatedAt)));
 
     set('rec-lede', (oneDay ? 'On ' : 'From ') + range + ', in the readings where a route could be judged, its buses were '
-        + 'evenly spaced ' + percent(all.even) + ' of the time. Over the same ' + (oneDay ? 'hours ' : 'days ')
-        + percent(all.reporting) + ' of the trips in the timetable had a bus reporting.');
+        + 'evenly spaced ' + percent(all.even) + ' of the time.'
+        + (all.reporting == null ? '' : ' Over the same ' + (oneDay ? 'hours ' : 'days ')
+            + percent(all.reporting) + ' of scheduled trips appeared in MARTA\'s feed.'));
 
     const ranked = rankRoutes(history.routes, { window: 'last28' }).filter(row => row.ranked).length;
     set('fact-days', days.length);
@@ -142,8 +143,9 @@ function renderDays() {
         (day, value) => value == null ? 'nothing could be judged'
             : percent(value) + ' evenly spaced (' + whole(day.even) + ' of ' + whole(day.measured) + ' judged readings)');
     renderBars('chart-reporting', days, day => dayShares(day).reporting,
-        (day, value) => value == null ? 'no trips scheduled'
-            : percent(value) + ' of scheduled trips had a bus reporting');
+        (day, value) => value == null ? 'no scheduled trip fell wholly inside the hours recorded'
+            : percent(value) + ' of scheduled trips appeared in the feed (' + whole(day.tripsSeen) + ' of '
+                + whole(day.tripsDue) + ')');
 
     const body = $('days-table').tBodies[0];
     body.textContent = '';
@@ -180,7 +182,7 @@ function splitBar(summary, per) {
 const WHEN_METRICS = {
     close: { label: 'bunched', of: summary => summary.judged ? summary.shares.close : null },
     far: { label: 'gapped', of: summary => summary.judged ? summary.shares.far : null },
-    reporting: { label: 'of scheduled trips reporting', of: summary => summary.scheduled >= MIN_SCHEDULED ? summary.reporting : null }
+    reporting: { label: 'of scheduled trips seen in the feed', of: summary => summary.trips >= MIN_TRIPS ? summary.reporting : null }
 };
 
 /*
@@ -215,14 +217,16 @@ function renderWhen() {
             // 0 for the lowest value on the sheet, 1 for the highest.
             const depth = high > low ? (cell.value - low) / (high - low) : 0.5;
             html += '<td class="cell' + (depth > 0.55 ? ' deep' : '') + '" style="--depth:' + depth.toFixed(2) + '" tabindex="0" data-tip="'
-                + esc(percent(cell.value) + ' ' + metric.label + '; judged for ' + hours(cell.summary.measured, per)) + '">'
+                + esc(percent(cell.value) + ' ' + metric.label + (choice.when === 'reporting'
+                    ? '; ' + whole(cell.summary.trips) + ' trips scheduled'
+                    : '; judged for ' + hours(cell.summary.measured, per))) + '">'
                 + percent(cell.value) + '</td>';
         }
         html += '</tr>';
     }
     $('when-grid').innerHTML = html + '</tbody>';
     set('when-caption', choice.when === 'reporting'
-        ? 'Of the trips the timetable had under way, the share that had a bus reporting.'
+        ? 'Of the scheduled trips the record covers, the share a bus reported at any point. Darker is more.'
         : 'Of the readings in which a route could be judged, the share that were ' + metric.label
             + '. Darker is more. Over the last 28 days recorded.');
 }
@@ -242,7 +246,7 @@ function renderTiers() {
             + '<div class="tier-nums">' + (summary.judged
                 ? '<span><b>' + percent(summary.shares.close) + '</b> bunched</span><span><b>' + percent(summary.shares.even)
                     + '</b> even</span><span><b>' + percent(summary.shares.far) + '</b> gapped</span><span><b>'
-                    + percent(summary.reporting) + '</b> of trips reporting</span>'
+                    + percent(summary.reporting) + '</b> of trips seen</span>'
                 : '<span>Too little recorded to say.</span>') + '</div></div>';
     }).join('');
 }
@@ -253,7 +257,7 @@ function detail(route, per) {
     const all = summarise(route.last28);
     const lines = [];
     if (route.headwayMinutes) lines.push('Scheduled about every <b>' + Math.round(route.headwayMinutes) + ' min</b> while it was being judged');
-    if (all.scheduled > 0) lines.push('<b>' + percent(all.reporting) + '</b> of its scheduled trips had a bus reporting');
+    if (all.trips > 0) lines.push('<b>' + whole(all.tripsSeen) + ' of its ' + whole(all.trips) + '</b> scheduled trips appeared in the feed');
     lines.push('judged for <b>' + hours(all.measured, per) + '</b> of the <b>' + hours(all.seen, per) + '</b> it had a bus out');
 
     const breakdown = (title, labels, source) => '<div class="d-block"><h4>' + title + '</h4>'
@@ -321,7 +325,7 @@ function renderLedger() {
             // The same numbers in words, for screens too narrow for columns.
             + '<span class="ledger-words">' + (summary.judged
                 ? 'bunched ' + numbers[0] + ' · even ' + numbers[1] + ' · gapped ' + numbers[2] : 'too little to judge')
-            + (summary.reporting != null ? ' · ' + percent(summary.reporting) + ' reporting' : '') + '</span>'
+            + (summary.reporting != null ? ' · ' + percent(summary.reporting) + ' of trips seen' : '') + '</span>'
             + '</div>'
             + (isOpen ? detail(route, per) : '');
     }
@@ -331,7 +335,7 @@ function renderLedger() {
     set('ledger-note', choice.sort === 'route'
         ? rows.length + ' directions, in route order. Select a direction for its breakdown.'
         : count + ' of ' + rows.length + ' directions are ranked: '
-            + (choice.sort === 'reported' ? 'those with enough scheduled trips to say how many reported'
+            + (choice.sort === 'reported' ? 'those with at least ' + MIN_TRIPS + ' scheduled trips in the record'
                 : 'those judged for at least ' + hours(MIN_MEASURED, per).replace(' h', ' hours'))
             + '. "Bunched" adds running together and bunched; "gapped" adds spread out and long gap. '
             + 'Select a direction for its breakdown.');

@@ -23,7 +23,7 @@
  */
 import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { COUNTS, PERIODS, WHERE_BINS } from './record.mjs';
+import { COUNTS, PERIODS, WHERE_BINS, METHOD } from './record.mjs';
 
 /** A route scheduled this often or better, on average while it was being judged, is "frequent". */
 const FREQUENT_MINUTES = 15;
@@ -38,12 +38,17 @@ if (!recordDir || !outFile) {
 }
 
 const daysDir = join(recordDir, 'days');
-const days = [];
+const everyDay = [];
 if (existsSync(daysDir)) {
     for (const name of readdirSync(daysDir).sort()) {
-        if (name.endsWith('.json')) days.push(JSON.parse(readFileSync(join(daysDir, name), 'utf8')));
+        if (name.endsWith('.json')) everyDay.push(JSON.parse(readFileSync(join(daysDir, name), 'utf8')));
     }
 }
+// Only days counted the current way are added up. A day counted an older way that could not be
+// counted again (see build.mjs) is still published in full, and named here, but its numbers do
+// not mean the same thing and are kept out of every total.
+const days = everyDay.filter(day => (day.method || 1) === METHOD);
+const olderMethod = everyDay.filter(day => (day.method || 1) !== METHOD).map(day => day.date);
 
 const blank = () => COUNTS.map(() => 0);
 const add = (into, from) => { for (let i = 0; i < into.length; i++) into[i] += (from && from[i]) || 0; };
@@ -138,6 +143,9 @@ const out = {
     generatedAt: new Date().toISOString(),
     // What every array of numbers below is a count of, in order, and how to read it.
     counts: COUNTS,
+    // Which way of counting these days were made by, and the days left out for being older.
+    method: METHOD,
+    olderMethod,
     minutesPerCopy: days.length ? days[days.length - 1].minutesPerCopy : 2,
     frequentMinutes: FREQUENT_MINUTES,
     from: recent.length ? recent[0].date : null,
@@ -146,6 +154,9 @@ const out = {
     days: recent.map(day => ({ date: day.date, hours: day.hours.length, ...day.network })),
     // The Monday each week starts on; every "weeks" array below lines up with this one.
     weeks,
+    // How many days of each of those weeks are in the record, so a week of one day is not
+    // mistaken for a week.
+    weekDays: weeks.map(week => days.filter(day => weekOf(day.date) === week).length),
     network,
     routes
 };
@@ -155,8 +166,8 @@ writeFileSync(outFile, JSON.stringify(out) + '\n');
 
 if (daysOut) {
     mkdirSync(daysOut, { recursive: true });
-    for (const day of days) writeFileSync(join(daysOut, day.date + '.json'), JSON.stringify(day) + '\n');
-    writeFileSync(join(daysOut, 'index.json'), JSON.stringify({ v: 1, days: days.map(day => day.date) }) + '\n');
+    for (const day of everyDay) writeFileSync(join(daysOut, day.date + '.json'), JSON.stringify(day) + '\n');
+    writeFileSync(join(daysOut, 'index.json'), JSON.stringify({ v: 1, days: everyDay.map(day => day.date) }) + '\n');
 }
 
 console.log('history.json: ' + recent.length + ' days (' + (out.from || '-') + ' to ' + (out.to || '-') + '), '

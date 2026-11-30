@@ -148,6 +148,132 @@ describe('engine', () => {
         assert.equal(snapshot.routes[0].status, 'ON_SCHEDULE');
     });
 
+    test('a bus standing mid-route under a trip that finished long ago is parked, not half of a bunch', () => {
+        // 'old' is listed under the 06:00 trip. It is 08:00, and it has not moved.
+        const engine = newEngine();
+        const snapshots = [];
+        for (let i = 0; i < 5; i++) {
+            const t = T0 + i * 30;
+            snapshots.push(engine.ingest(feed(t, [
+                bus('old', 1000, 4000, t - 5),
+                bus('behind', 1011, 4200 + i * 150, t - 5),
+                bus('ahead', 1010, 7200 + i * 150, t - 5)
+            ])));
+        }
+        assert.equal(snapshots[0].routes[0].status, 'SEVERE_BUNCHING', 'at first sight there is nothing to tell it by');
+        const [route] = snapshots[4].routes;
+        assert.deepEqual(route.parkedVehicles, ['old']);
+        assert.deepEqual(route.layoverVehicles, ['old'], 'so the map greys it');
+        assert.deepEqual(route.orderedVehicles, ['behind', 'ahead']);
+        assert.equal(route.status, 'ON_SCHEDULE');
+    });
+
+    test('a bus a few minutes past its time, held at a red light, is still a bus', () => {
+        // 08:06. The 07:30 trip was due in at 08:03:20; its bus is a kilometre short and stopped.
+        const engine = newEngine();
+        let snapshot;
+        for (let i = 0; i < 5; i++) {
+            const t = T0 + 360 + i * 30;
+            snapshot = engine.ingest(feed(t, [bus('late', 1009, 9000, t - 5), bus('next', 1010, 6000 + i * 150, t - 5)]));
+        }
+        assert.deepEqual(snapshot.routes[0].orderedVehicles, ['next', 'late']);
+        assert.deepEqual(snapshot.routes[0].layoverVehicles, []);
+    });
+
+    test('a bus heading back down the line under its old trip is left out', () => {
+        const engine = newEngine();
+        let snapshot;
+        for (let i = 0; i < 3; i++) {
+            const t = T0 + i * 30;
+            snapshot = engine.ingest(feed(t, [
+                bus('back', 1008, 8000 - i * 200, t - 5),        // the wrong way along the northbound path
+                bus('behind', 1011, 4200 + i * 150, t - 5),
+                bus('ahead', 1010, 7200 + i * 150, t - 5)
+            ]));
+        }
+        assert.deepEqual(snapshot.routes[0].reversingVehicles, ['back']);
+        assert.deepEqual(snapshot.routes[0].orderedVehicles, ['behind', 'ahead']);
+        assert.equal(snapshot.routes[0].status, 'ON_SCHEDULE');
+    });
+
+    test('a bus shuffling about at a terminal outside its trip\'s times is waiting, not running', () => {
+        const engine = newEngine();
+        let snapshot;
+        for (let i = 0; i < 3; i++) {
+            const t = T0 + i * 30;
+            snapshot = engine.ingest(feed(t, [
+                bus('early', 1013, 30 + i * 60, t - 5),          // pulling up to its bay for the 08:10
+                bus('done', 1007, 9800 + i * 60, t - 5),         // the 07:10, due in at 07:43, finding a space
+                bus('leaving', 1012, 200 + i * 150, t - 5),      // the 08:00, on its way
+                bus('ahead', 1011, 3200 + i * 150, t - 5)
+            ]));
+        }
+        assert.deepEqual(snapshot.routes[0].layoverVehicles, ['done', 'early']);
+        assert.deepEqual(snapshot.routes[0].orderedVehicles, ['leaving', 'ahead']);
+        assert.equal(snapshot.routes[0].status, 'ON_SCHEDULE');
+    });
+
+    test('readings minutes apart still tell a bus arriving at the terminal from one parked there', () => {
+        // A replay of archived copies: this pair is 190 seconds apart, more than the 150 the
+        // engine looks back over. The bus is on time and has moved 300 m.
+        const { shapesJson, timetableJson } = tinyFeed();
+        const engine = new HeadwayEngine(new Timetable(timetableJson, decodeShapes(shapesJson)),
+            { trackWindowMs: 150_000, keepMs: 300_000 });
+        engine.ingest(feed(T0, [bus('arriving', 1009, 9500, T0 - 5), bus('next', 1010, 6500, T0 - 5)]));
+        const t = T0 + 190;
+        const snapshot = engine.ingest(feed(t, [bus('arriving', 1009, 9800, t - 5), bus('next', 1010, 6800, t - 5)]));
+        assert.deepEqual(snapshot.routes[0].orderedVehicles, ['next', 'arriving']);
+        assert.deepEqual(snapshot.routes[0].layoverVehicles, []);
+    });
+
+    test('a bus that drives back and sets off again at once is running, from its first reading', () => {
+        const engine = newEngine();
+        const at = (t, tripId, metres) => engine.ingest(feed(t, [
+            bus('b', tripId, metres, t - 2), bus('lead', 1011, 3000 + (t - T0) * 5, t - 2)]));
+        // Back down the northbound path under the 07:20 trip, which is long over...
+        at(T0 - 60, 1008, 1600);
+        at(T0 - 40, 1008, 1400);
+        assert.deepEqual(at(T0 - 20, 1008, 1200).routes[0].reversingVehicles, ['b']);
+        // ...and off again on the 08:00. Where it was on the old trip says nothing about this one.
+        at(T0, 1012, 0);
+        at(T0 + 20, 1012, 100);
+        const [route] = at(T0 + 40, 1012, 200).routes;
+        assert.deepEqual(route.reversingVehicles, []);
+        assert.deepEqual(route.orderedVehicles, ['b', 'lead']);
+    });
+
+    test('a reading from before a long silence is not what a bus is measured against', () => {
+        // A replay with a 50-minute hole in it. The bus is on the same trip number both sides of
+        // the hole and further back along the path; whatever happened in between, that is not
+        // evidence of it reversing now.
+        const { shapesJson, timetableJson } = tinyFeed();
+        const engine = new HeadwayEngine(new Timetable(timetableJson, decodeShapes(shapesJson)),
+            { trackWindowMs: 150_000, keepMs: 300_000 });
+        engine.ingest(feed(T0, [bus('a', 1016, 6000, T0 - 5), bus('c', 1015, 9000, T0 - 5)]));
+        const t = T0 + 3000;
+        const snapshot = engine.ingest(feed(t, [bus('a', 1016, 3000, t - 5), bus('c', 1017, 6000, t - 5)]));
+        assert.deepEqual(snapshot.routes[0].reversingVehicles, []);
+        assert.deepEqual(snapshot.routes[0].orderedVehicles, ['a', 'c']);
+    });
+
+    test('on a path that goes out and comes back along one road, the timetable says which pass a bus is on', () => {
+        // The northbound path, redrawn: 2 km up the road and 2 km back down it. Every point on
+        // it is passed twice, and the nearest point on the path cannot tell the passes apart.
+        const { shapesJson, timetableJson } = tinyFeed();
+        const scaled = (values, scale) => values.map((v, i) => Math.round(v * scale) - (i ? Math.round(values[i - 1] * scale) : 0));
+        const out = [0, 1000, 2000, 1000, 0];
+        shapesJson.shapes.N = {
+            lat: scaled(out.map(latAt), 1e6), lon: scaled(out.map(() => BASE_LON), 1e6), d: scaled([0, 1000, 2000, 3000, 4000], 10)
+        };
+        const engine = new HeadwayEngine(new Timetable(timetableJson, decodeShapes(shapesJson)));
+        // Both buses are 300 m up the road at 08:00. One is on the 08:00 trip, just setting off;
+        // the other on the 07:30, due in at 08:03.
+        engine.ingest(feed(T0, [bus('setting-off', 1012, 300, T0 - 5), bus('coming-in', 1009, 300, T0 - 5)]));
+        const along = id => Math.round(engine.vehicles.get(id).track[0].distanceMetres);
+        assert.equal(along('setting-off'), 300);
+        assert.equal(along('coming-in'), 3700);
+    });
+
     test('an unknown trip still appears on the map under its route', () => {
         const engine = newEngine();
         const snapshot = engine.ingest(feed(T0, [bus('101', 424242, 4000, T0 - 5)]));

@@ -31,7 +31,7 @@ const LABEL = {
     ON_SCHEDULE: 'evenly spaced',
     GAPPING: 'spread out',
     SEVERE_GAPPING: 'long gap',
-    LAYOVER: 'at the end of the line'
+    LAYOVER: 'between trips'
 };
 
 function cssClass(status) {
@@ -305,7 +305,7 @@ function explain(route) {
     const every = scheduled ? 'every ' + minutes(scheduled) : null;
 
     const timetabled = every ? ' Scheduled ' + every + '.' : '';
-    if (route.vehicleCount === 0) return 'Buses are waiting at the end of the line.' + timetabled;
+    if (route.vehicleCount === 0) return 'The buses listed here are between trips.' + timetabled;
     if (route.vehicleCount === 1) {
         return 'One bus on the road in this direction, so there is no gap to measure.' + timetabled;
     }

@@ -18,18 +18,24 @@
 
 /** Position of each count in the arrays history.json uses. */
 const SEEN = 0, MEASURED = 1, TOGETHER = 2, BUNCHED = 3, EVEN = 4, SPREAD = 5, LONG_GAP = 6,
-    SCHEDULED = 7, MATCHED = 8;
+    SCHEDULED = 7, TRIPS_DUE = 9, TRIPS_SEEN = 10;
 
-const NONE = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+const NONE = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 /** A direction is ranked on its spacing only if judged in at least this many readings: two hours. */
 export const MIN_MEASURED = 60;
 
-/** ...and on how much of its service reported only with this many scheduled trip-readings. */
-export const MIN_SCHEDULED = 120;
+/** ...and on how much of its service appeared in the feed only with this many scheduled trips. */
+export const MIN_TRIPS = 20;
 
 /** A comparison between two groups is only stated when each has this many judged readings. */
 export const MIN_FOR_FINDING = 300;
+
+/** ...and one between kinds of day, only when the record holds this many days of each kind. */
+export const MIN_DAYS_OF_A_KIND = 2;
+
+/** ...and one between two weeks, only when each has this many days in the record. */
+export const MIN_DAYS_IN_A_WEEK = 4;
 
 export const WINDOWS = ['last7', 'last28'];
 export const PERIODS = ['all', 'am', 'midday', 'pm', 'evening', 'night'];
@@ -52,19 +58,21 @@ export function countsFor(route, window = 'last28', period = 'all') {
 }
 
 /**
- * @param {number[]} counts seen, measured, together, bunched, even, spread, longGap, scheduled, matched
- * @returns {{seen, measured, judged, scheduled, reporting, shares}}
+ * @param {number[]} counts seen, measured, together, bunched, even, spread, longGap, scheduled,
+ *        matched, tripsDue, tripsSeen
+ * @returns {{seen, measured, judged, trips, tripsSeen, reporting, shares}}
  *          shares are fractions of `measured` and null when nothing was measured;
- *          reporting is matched / scheduled and null when nothing was scheduled
+ *          trips is how many scheduled trips the record covered, tripsSeen how many of them a bus
+ *          reported at any point, and reporting is the one over the other - null with no trips
  */
 export function summarise(counts) {
     const measured = counts[MEASURED] || 0;
-    const scheduled = counts[SCHEDULED] || 0;
+    const trips = counts[TRIPS_DUE] || 0;
+    const tripsSeen = Math.min(trips, counts[TRIPS_SEEN] || 0);
     const out = {
         seen: counts[SEEN] || 0, measured, judged: measured >= MIN_MEASURED, shares: null,
-        scheduled,
-        // Two buses reporting the same trip would push this over 1. It is a share; cap it.
-        reporting: scheduled > 0 ? Math.min(1, (counts[MATCHED] || 0) / scheduled) : null
+        trips, tripsSeen,
+        reporting: trips > 0 ? tripsSeen / trips : null
     };
     if (measured > 0) {
         const of = n => n / measured;
@@ -85,7 +93,7 @@ const byRouteNumber = (a, b) => a.route.group.localeCompare(b.route.group, 'en',
  * Every direction, in the order asked for.
  *
  * Each row says whether it is `ranked`. For the spacing orders that means judged for at least
- * MIN_MEASURED readings; for "reported", scheduled for at least MIN_SCHEDULED trip-readings.
+ * MIN_MEASURED readings; for "reported", having at least MIN_TRIPS scheduled trips in the record.
  * Unranked rows always come last, in route order. In plain route order nothing is ranked and
  * nothing is moved. Directions with no bus seen and no trip scheduled in the window are left out.
  *
@@ -98,10 +106,10 @@ export function rankRoutes(routes, { window = 'last28', period = 'all', sort = '
     for (const route of routes) {
         if (tier === 'frequent' && !route.frequent) continue;
         const counts = countsFor(route, window, period);
-        if (!counts[SEEN] && !counts[SCHEDULED]) continue;
+        if (!counts[SEEN] && !counts[SCHEDULED] && !counts[TRIPS_DUE]) continue;
         const summary = summarise(counts);
         const ranked = sort === 'route' ? true
-            : sort === 'reported' ? summary.scheduled >= MIN_SCHEDULED
+            : sort === 'reported' ? summary.trips >= MIN_TRIPS
             : summary.judged;
         rows.push({ route, counts, summary, ranked });
     }
@@ -124,7 +132,7 @@ export function rankRoutes(routes, { window = 'last28', period = 'all', sort = '
  * One day of the network as two shares.
  *
  *   even       of the readings in which a direction was judged, how many were evenly spaced
- *   reporting  of the trips the timetable had under way, how many had a bus in the feed
+ *   reporting  of the scheduled trips the record covered, how many a bus ever reported
  *
  * Either is null when its denominator is zero - a day with no judged readings has no "even
  * share", which is different from an even share of nought.
@@ -132,13 +140,13 @@ export function rankRoutes(routes, { window = 'last28', period = 'all', sort = '
 export function dayShares(day) {
     return {
         even: day.measured > 0 ? day.even / day.measured : null,
-        reporting: day.scheduled > 0 ? day.matched / day.scheduled : null
+        reporting: day.tripsDue > 0 ? Math.min(1, (day.tripsSeen || 0) / day.tripsDue) : null
     };
 }
 
 /** The same two shares over several days, weighted by how much each day recorded. */
 export function totals(days) {
-    const sum = { copies: 0, hours: 0, measured: 0, even: 0, scheduled: 0, matched: 0 };
+    const sum = { copies: 0, hours: 0, measured: 0, even: 0, tripsDue: 0, tripsSeen: 0 };
     for (const day of days) for (const name of Object.keys(sum)) sum[name] += day[name] || 0;
     return { ...sum, ...dayShares(sum) };
 }
@@ -186,6 +194,16 @@ export function findings(history) {
     const say = (id, text) => out.push({ id, text });
     const enough = summary => summary.measured >= MIN_FOR_FINDING;
 
+    // One Monday is not "weekdays". Readings pile up fast - a single day gives thousands - so
+    // comparisons between kinds of day also need more than one day of each kind behind them.
+    let weekdays = 0;
+    let weekendDays = 0;
+    for (const day of history.days) {
+        const dayOfWeek = new Date(day.date + 'T12:00:00Z').getUTCDay();
+        if (dayOfWeek === 0 || dayOfWeek === 6) weekendDays++;
+        else weekdays++;
+    }
+
     // ---- the network as a whole
     const network = summarise(sumCounts(history.routes.map(route => route.last28)));
     if (enough(network)) {
@@ -208,7 +226,7 @@ export function findings(history) {
         .map(([period, types]) => ({ period, summary: summarise(types.weekday || NONE) }))
         .filter(entry => enough(entry.summary))
         .sort((a, b) => b.summary.shares.close - a.summary.shares.close);
-    if (weekdayPeriods.length >= 2) {
+    if (weekdayPeriods.length >= 2 && weekdays >= MIN_DAYS_OF_A_KIND) {
         const worst = weekdayPeriods[0];
         const best = weekdayPeriods[weekdayPeriods.length - 1];
         if (worst.summary.shares.close - best.summary.shares.close >= 0.02) {
@@ -222,19 +240,32 @@ export function findings(history) {
     const byType = type => summarise(sumCounts(Object.values(history.network.when || {}).map(types => types[type])));
     const weekday = byType('weekday');
     const weekend = summarise(sumCounts(Object.values(history.network.when || {}).flatMap(types => [types.saturday, types.sunday])));
-    if (enough(weekday) && enough(weekend)) {
+    if (enough(weekday) && enough(weekend) && weekdays >= MIN_DAYS_OF_A_KIND && weekendDays >= MIN_DAYS_OF_A_KIND) {
         say('weekend', 'Buses were evenly spaced ' + pct(weekday.shares.even) + ' of judged time on weekdays and '
             + pct(weekend.shares.even) + ' at weekends.');
     }
 
     // ---- how much of the timetable showed up in the feed
-    if (network.scheduled >= MIN_SCHEDULED) {
-        const thin = history.routes
-            .map(route => summarise(route.last28))
-            .filter(summary => summary.scheduled >= MIN_SCHEDULED && summary.reporting < 0.5).length;
-        const listed = history.routes.filter(route => summarise(route.last28).scheduled >= MIN_SCHEDULED).length;
-        say('reporting', pct(network.reporting) + ' of the trips in the timetable had a bus reporting in MARTA\'s feed. On '
-            + thin + ' of ' + listed + ' route directions, fewer than half did.');
+    if (network.trips >= MIN_TRIPS) {
+        // By route, both directions together: a route is either in the feed or it is not.
+        const byRoute = new Map();
+        for (const route of history.routes) {
+            const summary = summarise(route.last28);
+            const sum = byRoute.get(route.route) || byRoute.set(route.route, { trips: 0, seen: 0 }).get(route.route);
+            sum.trips += summary.trips;
+            sum.seen += summary.tripsSeen;
+        }
+        const listed = [...byRoute.values()].filter(sum => sum.trips >= MIN_TRIPS);
+        const silent = listed.filter(sum => sum.seen === 0);
+        const heard = listed.filter(sum => sum.seen > 0);
+        let text = pct(network.reporting) + ' of scheduled trips appeared in MARTA\'s feed at any point.';
+        if (silent.length && heard.length) {
+            const trips = heard.reduce((total, sum) => total + sum.trips, 0);
+            const seen = heard.reduce((total, sum) => total + sum.seen, 0);
+            text += ' ' + silent.length + ' of ' + listed.length + ' routes never appeared at all; on the routes that did, '
+                + pct(seen / trips) + ' of trips appeared.';
+        }
+        say('reporting', text);
     }
 
     // ---- the most bunched direction, and where on it
@@ -250,7 +281,10 @@ export function findings(history) {
 
     // ---- week on week
     const weeks = (history.network.weeks || []).map(summarise);
-    if (weeks.length >= 2 && enough(weeks[weeks.length - 1]) && enough(weeks[weeks.length - 2])) {
+    const daysIn = history.weekDays || [];
+    const whole = index => daysIn[index] >= MIN_DAYS_IN_A_WEEK;
+    if (weeks.length >= 2 && enough(weeks[weeks.length - 1]) && enough(weeks[weeks.length - 2])
+        && whole(weeks.length - 1) && whole(weeks.length - 2)) {
         const now = weeks[weeks.length - 1].shares.close;
         const before = weeks[weeks.length - 2].shares.close;
         say('trend', 'In the latest week buses were bunched ' + pct(now) + ' of judged time; the week before, '
