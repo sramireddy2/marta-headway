@@ -157,6 +157,25 @@ describe('relay archive', () => {
         assert.deepEqual(copies.map(c => [...c.bytes]), [[7, 7, 1], [7, 7, 2], [7, 7, 3], [7, 7, 4], [7, 7, 5]]);
     });
 
+    test('a batch that begins a few minutes late is filed under the times it was really taken', async () => {
+        now = Date.parse('2026-07-15T12:13:00Z');
+        await tick(Date.parse('2026-07-15T12:10:00Z'));
+        const copies = stored('b/2026-07-15T12/10');
+        assert.deepEqual(copies.map(c => new Date(c.atSeconds * 1000).toISOString().slice(11, 16)),
+            ['12:13', '12:15', '12:17', '12:19', '12:21']);
+    });
+
+    test('a batch that begins a whole batch late is not filed: its copies belong to the next one', async () => {
+        // What happened on 30 November 2026: the 23:10 firing arrived at 00:00.
+        now = Date.parse('2026-07-15T13:00:05Z');
+        await tick(Date.parse('2026-07-15T12:10:05Z'));
+        assert.equal(upstream, 0, 'MARTA is not asked');
+        assert.equal(archive.calls.put, 0, 'and nothing is filed under 12:10');
+
+        await tick(Date.parse('2026-07-15T13:00:05Z'));
+        assert.deepEqual([...archive.store.keys()], ['b/2026-07-15T13/00'], 'the batch that was due then is');
+    });
+
     test('a day of batches is 144 writes, against an allowance of 1,000', () => {
         assert.equal(24 * 60 / 10, 144);
     });

@@ -182,6 +182,18 @@ async function archiveBatch(event, env) {
     // Named for when the batch was due, so the minutes in an hour are always 00, 02 ... 58.
     const due = event.scheduledTime || Date.now();
     const began = Date.now();
+
+    // A firing can arrive long after it was due. On the record's second evening the 23:10 and
+    // 23:20 batches ran at 00:00 and 00:10, beside the batches that were due then, and were filed
+    // as 23:10 to 23:28: fifty minutes of the wrong time on twenty minutes of copies. By the time
+    // a batch is a whole batch late, the next one is already taking these copies, so it is
+    // dropped. The gap it leaves is true: nothing was taken then.
+    const late = Math.max(0, began - due);
+    if (late >= BATCH_COPIES * COPY_EVERY_MS) {
+        console.warn('Batch due ' + new Date(due).toISOString() + ' began ' + Math.round(late / 60000)
+            + ' minutes late and was not filed.');
+        return;
+    }
     const copies = [];
     for (let i = 0; i < BATCH_COPIES; i++) {
         await sleep(began + i * every - Date.now());
@@ -196,7 +208,9 @@ async function archiveBatch(event, env) {
             }
         }
         copies.push({
-            atSeconds: Math.floor((due + i * COPY_EVERY_MS) / 1000),
+            // When it was taken, not when it was meant to be: a batch that began three minutes
+            // late says so.
+            atSeconds: Math.floor((due + late + i * COPY_EVERY_MS) / 1000),
             bytes: entry ? new Uint8Array(entry.body) : new Uint8Array(0)
         });
     }

@@ -65,6 +65,13 @@ a number. Four things were wrong, and all four made the buses look worse than th
   produced "on weekdays, bunching was most common in the afternoon peak" from one Monday, and a
   week-on-week trend from a Sunday evening and that Monday. Comparisons between kinds of day and
   between weeks now need days as well as readings.
+- On the second evening Cloudflare ran the relay's 23:10 and 23:20 firings at 00:00 and 00:10.
+  The relay named each copy for when it was due, not when it was taken, so twenty minutes of
+  copies were filed fifty minutes early. The recorder threw them out, because each copy carries
+  MARTA's own timestamp and a copy more than ten minutes from it is not used. That check was
+  written for a feed that had stopped; it caught a clock that was wrong on our side. A batch that
+  begins a whole batch late is now dropped, and one that begins a little late is filed under the
+  time it was really taken.
 
 ## Working out what "scheduled" means
 
