@@ -1,6 +1,6 @@
 {
   "v": 1,
-  "method": 2,
+  "method": 3,
   "date": "2026-11-29",
   "minutesPerCopy": 2,
   "hours": [
@@ -189,7 +189,7 @@
     "120:0": {"route":"120","direction":0,"headsign":"Decatur Stn","seen":104,"measured":0,"together":0,"bunched":0,"even":0,"spread":0,"longGap":0,"scheduled":178,"matched":68,"tripsDue":15,"tripsSeen":9,"headway":0,"wait":[0,0],"where":[0,0,0,0,0,0,0,0,0,0],"periods":{"pm":[35,0,0,0,0,0,0,61,29,5,4],"evening":[69,0,0,0,0,0,0,117,39,10,5]}},
     "120:1": {"route":"120","direction":1,"headsign":"N Hairston Rd","seen":76,"measured":0,"together":0,"bunched":0,"even":0,"spread":0,"longGap":0,"scheduled":172,"matched":70,"tripsDue":15,"tripsSeen":9,"headway":0,"wait":[0,0],"where":[0,0,0,0,0,0,0,0,0,0],"periods":{"pm":[21,0,0,0,0,0,0,59,19,5,3],"evening":[55,0,0,0,0,0,0,113,51,10,6]}},
     "121:0": {"route":"121","direction":0,"headsign":"Kensington Stn","seen":187,"measured":103,"together":4,"bunched":17,"even":53,"spread":18,"longGap":11,"scheduled":460,"matched":233,"tripsDue":29,"tripsSeen":19,"headway":115933,"wait":[180210,312194272],"where":[0,1,0,1,1,1,4,6,5,2],"periods":{"pm":[65,53,0,10,27,9,7,176,102,11,8],"evening":[122,50,4,7,26,9,4,284,131,18,11]}},
-    "121:1": {"route":"121","direction":1,"headsign":"Goldsmith P&R","seen":174,"measured":81,"together":10,"bunched":5,"even":50,"spread":2,"longGap":14,"scheduled":428,"matched":222,"tripsDue":27,"tripsSeen":19,"headway":107711,"wait":[133232,244276052],"where":[0,1,4,2,1,1,2,2,2,0],"periods":{"pm":[58,41,3,5,29,0,4,176,105,10,7],"evening":[116,40,7,0,21,2,10,252,117,17,12]}},
+    "121:1": {"route":"121","direction":1,"headsign":"Doraville Stn","seen":174,"measured":81,"together":10,"bunched":5,"even":50,"spread":2,"longGap":14,"scheduled":428,"matched":222,"tripsDue":27,"tripsSeen":19,"headway":107711,"wait":[133232,244276052],"where":[0,1,4,2,1,1,2,2,2,0],"periods":{"pm":[58,41,3,5,29,0,4,176,105,10,7],"evening":[116,40,7,0,21,2,10,252,117,17,12]}},
     "125:0": {"route":"125","direction":0,"headsign":"Chamblee Stn","seen":139,"measured":22,"together":0,"bunched":0,"even":22,"spread":0,"longGap":0,"scheduled":330,"matched":118,"tripsDue":14,"tripsSeen":7,"headway":39600,"wait":[39470,71006336],"where":[0,0,0,0,0,0,0,0,0,0],"periods":{"pm":[48,9,0,0,9,0,0,117,41,5,3],"evening":[91,13,0,0,13,0,0,213,77,9,4]}},
     "125:1": {"route":"125","direction":1,"headsign":"Kensington Stn","seen":137,"measured":43,"together":0,"bunched":7,"even":36,"spread":0,"longGap":0,"scheduled":327,"matched":132,"tripsDue":15,"tripsSeen":6,"headway":77400,"wait":[60553,91279457],"where":[0,0,0,0,3,2,1,1,0,0],"periods":{"pm":[47,19,0,0,19,0,0,119,53,5,2],"evening":[90,24,0,7,17,0,0,208,79,10,4]}},
     "127:0": {"route":"127","direction":0,"headsign":"Avondale Stn","seen":3,"measured":0,"together":0,"bunched":0,"even":0,"spread":0,"longGap":0,"scheduled":17,"matched":0,"tripsDue":8,"tripsSeen":0,"headway":0,"wait":[0,0],"where":[0,0,0,0,0,0,0,0,0,0],"periods":{"pm":[3,0,0,0,0,0,0,7,0,3,0],"evening":[0,0,0,0,0,0,0,10,0,5,0]}},
