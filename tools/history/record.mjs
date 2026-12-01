@@ -78,8 +78,12 @@ export const COUNTS = ['seen', 'measured', 'together', 'bunched', 'even', 'sprea
  *   1  the first record
  *   2  buses parked, waiting at a terminal or heading back under a finished trip are no longer
  *      measured as if they were running; trips are counted as seen or not, one by one
+ *   3  a day comes out the same whichever hours its runs happened to start at: each run is
+ *      shown the whole hour before, and a tie between two headsigns no longer goes to whichever
+ *      bus was met first. Under method 2 that moved about three bus-readings a day between
+ *      "running" and "set aside" and the name of a few branching directions; no verdict changed
  */
-export const METHOD = 2;
+export const METHOD = 3;
 
 const HOUR_MS = 3_600_000;
 
@@ -187,23 +191,41 @@ export class Recorder {
     /**
      * Shows the engine some copies without counting them.
      *
-     * Whether a bus is moving is judged against where it was in the copy before. A run that
-     * starts cold has no copy before, so build.mjs hands over the last few of the hour already
-     * recorded and the first copy that counts is judged like any other.
+     * Whether a bus is moving is judged against where it was in the copy before, and which pass
+     * of a street it is on by where it has been. A run that starts cold has neither, so build.mjs
+     * hands over the hour already recorded and the first copy that counts is judged like any
+     * other. The copies shown are chosen exactly as the ones counted are: a copy that would not
+     * have been counted is not shown either.
      */
     warmUp(copies) {
         for (const copy of copies) {
-            if (!copy.bytes.length) continue;
-            let feed;
-            try {
-                feed = decodeVehiclePositions(copy.bytes);
-            } catch {
-                continue;
-            }
-            if (!(feed.timestampMs > this.lastHeaderMs)) continue;
-            this.lastHeaderMs = feed.timestampMs;
-            this.engine.ingest(feed);
+            const { feed } = this.read(copy.atSeconds * 1000, copy.bytes);
+            if (feed) this.engine.ingest(feed);
         }
+    }
+
+    /**
+     * Decides whether one copy can be used, and reads it if so.
+     *
+     * @returns {{feed?: object, skipped?: 'missed'|'unreadable'|'stale'|'repeats'}}
+     */
+    read(takenAtMs, bytes) {
+        // The relay files an empty entry when MARTA did not answer three times running.
+        if (!bytes.length) return { skipped: 'missed' };
+        let feed;
+        try {
+            feed = decodeVehiclePositions(bytes);
+        } catch {
+            return { skipped: 'unreadable' };
+        }
+        // MARTA's feed had stopped updating, or the copy was filed under a time it was not taken
+        // at. Either way what it says is not what was happening then.
+        const headerMs = feed.timestampMs;
+        if (!(headerMs > 0) || Math.abs(headerMs - takenAtMs) > MAX_FEED_LAG_MS) return { skipped: 'stale' };
+        // The same reading as the copy before it.
+        if (headerMs <= this.lastHeaderMs) return { skipped: 'repeats' };
+        this.lastHeaderMs = headerMs;
+        return { feed };
     }
 
     /**
@@ -322,28 +344,12 @@ export class Recorder {
     }
 
     addCopy(day, takenAtMs, bytes, seenTrips = new Set()) {
-        if (!bytes.length) {
-            // The relay files an empty entry when MARTA did not answer three times running.
-            day.skipped.missed = (day.skipped.missed || 0) + 1;
-            return;
-        }
-        let feed;
-        try {
-            feed = decodeVehiclePositions(bytes);
-        } catch {
-            day.skipped.unreadable++;
+        const { feed, skipped } = this.read(takenAtMs, bytes);
+        if (!feed) {
+            day.skipped[skipped] = (day.skipped[skipped] || 0) + 1;
             return;
         }
         const headerMs = feed.timestampMs;
-        if (!(headerMs > 0) || Math.abs(headerMs - takenAtMs) > MAX_FEED_LAG_MS) {
-            day.skipped.stale++;        // MARTA's feed had stopped updating; nothing new to learn
-            return;
-        }
-        if (headerMs <= this.lastHeaderMs) {
-            day.skipped.repeats++;      // the same reading as the copy before it
-            return;
-        }
-        this.lastHeaderMs = headerMs;
 
         const snapshot = this.engine.ingest(feed);
         const clock = agencyClock(headerMs);

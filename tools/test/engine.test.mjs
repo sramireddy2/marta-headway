@@ -274,6 +274,19 @@ describe('engine', () => {
         assert.equal(along('coming-in'), 3700);
     });
 
+    test('a direction signed two ways is named the same whichever bus was seen first', () => {
+        // Saturday's northbound trips, here signed for somewhere else: one bus on each sign.
+        const name = order => {
+            const { shapesJson, timetableJson } = tinyFeed();
+            timetableJson.patterns[1][4] = 'Eastside';
+            const engine = new HeadwayEngine(new Timetable(timetableJson, decodeShapes(shapesJson)));
+            const buses = { north: bus('n', 1010, 4000, T0 - 5), east: bus('e', 1115, 7000, T0 - 5) };
+            return engine.ingest(feed(T0, order.map(key => buses[key]))).routes[0].headsign;
+        };
+        assert.equal(name(['north', 'east']), 'Eastside');
+        assert.equal(name(['east', 'north']), 'Eastside');
+    });
+
     test('an unknown trip still appears on the map under its route', () => {
         const engine = newEngine();
         const snapshot = engine.ingest(feed(T0, [bus('101', 424242, 4000, T0 - 5)]));

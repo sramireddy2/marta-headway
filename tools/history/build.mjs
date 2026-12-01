@@ -147,12 +147,15 @@ async function main() {
     const hourBundle = hour => opts.fromDir ? readHourFile(opts.fromDir, hour) : fetchHour(base, hour, opts.retryMs);
     const tally = { hours: 0, withCopies: 0, copies: 0, noTimetable: 0 };
 
-    // Whether a bus is moving is judged against the copy before, so the engine is shown the end
-    // of the hour before the first one counted. Without it the first copy of every run would be
-    // judged cold.
+    // Whether a bus is moving is judged against the copy before, and which pass of a street it
+    // is on by where it has been since its trip began. So the engine is shown the whole of the
+    // hour before the first one counted. Without that the first copy of every run would be
+    // judged cold; with only the last few copies, as it was at first, a bus on a path that uses
+    // one road twice could be placed differently depending on where a run happened to start,
+    // and the record would not come out the same counted in one run as in eight.
     if (next <= lastSettled) {
         const before = await hourBundle(hourKey(next - HOUR_MS));
-        if (before) recorder.warmUp(decodeBundle(before).slice(-3));
+        if (before) recorder.warmUp(decodeBundle(before));
     }
 
     for (; next <= lastSettled; next += HOUR_MS) {

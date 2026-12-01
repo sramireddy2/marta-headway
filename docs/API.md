@@ -116,6 +116,7 @@ exactly as they were, listed in `history.json` under `olderMethod`, and left out
 |---|---|
 | 1 | The first record (29 and 30 November 2026 only; since counted again) |
 | 2 | Buses between trips are no longer measured as if they were running, and `tripsDue` / `tripsSeen` were added |
+| 3 | A day comes out the same whichever hours its runs start at. Against method 2, about three bus-readings a day move between `running` and `setAside` and a few branching directions change `headsign`; no verdict count changes |
 
 A day file also holds `seenTrips`: for each UTC hour that was watched, the trip ids buses reported in it. Where
 the ids are whole numbers they are written sorted, as the first id followed by the step to each
@@ -210,6 +211,9 @@ bytes, and every request counts against a free allowance shared with the map.
   apart. A direction with one tight pair and one long gap is counted once, as bunched. Bunching is
   therefore the firm figure, and it does not depend on every bus reporting; the gap figures do.
 - **Check `method`.** Days counted different ways are not comparable; see above.
+- **You can recount it.** `node tools/history/build.mjs --out somewhere` rebuilds every day the
+  relay still has copies for, and gives the published day files byte for byte whether it does so
+  in one run or in many.
 - **Infrequent routes are rarely measured.** A verdict needs two buses out in the same direction
   and at least two scheduled trips within 45 minutes.
 - **Gaps are distances.** They are compared with the distance the timetable implies. Minutes

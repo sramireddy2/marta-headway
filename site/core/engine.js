@@ -524,11 +524,19 @@ function describe(state) {
 
 const byText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 
+/**
+ * The value seen most. A tie goes to the one that sorts first, not to whichever bus happened to
+ * be met first: that order depends on when the engine started watching, and the same buses must
+ * give the same answer whenever that was.
+ */
 function mostCommon(counts) {
     let best = null;
     let bestCount = 0;
     for (const [value, count] of counts) {
-        if (count > bestCount) { best = value; bestCount = count; }
+        if (count > bestCount || (count === bestCount && best !== null && value < best)) {
+            best = value;
+            bestCount = count;
+        }
     }
     return best;
 }

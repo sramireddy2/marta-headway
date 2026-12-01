@@ -72,6 +72,14 @@ a number. Four things were wrong, and all four made the buses look worse than th
   written for a feed that had stopped; it caught a clock that was wrong on our side. A batch that
   begins a whole batch late is now dropped, and one that begins a little late is filed under the
   time it was really taken.
+- Rebuilding the published record from the raw copies gave every count exactly - if the rebuild
+  was split into the same eight runs. In one run, three bus-readings in a day moved between
+  "running" and "set aside" and three branching directions changed name. Each run began by
+  looking at only the last three copies of the hour before, and a tie between headsigns went to
+  whichever bus the engine had met first. Showing each run the whole hour before fixed the
+  first and exposed a worse fault on the way: the warm-up was also showing the engine the
+  mislabelled copies above, which made the count throw away the ten good copies after them. A
+  record anyone is invited to recount has to give the same answer however it is recounted.
 
 ## Working out what "scheduled" means
 

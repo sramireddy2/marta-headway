@@ -391,6 +391,19 @@ describe('recorder', () => {
         assert.deepEqual([...unpackIds(day.seenTrips[HOUR])].sort(), ['1010', '1011']);
     });
 
+    test('a copy that would not be counted is not shown to the engine beforehand either', () => {
+        // Filed under ten to eight, but MARTA's own time on it is half past eight: one of the
+        // batches the relay once filed fifty minutes early. Shown to the engine, it would make
+        // every copy up to 08:30 look like a reading already taken.
+        const mislabelled = { atSeconds: T0 - 600, bytes: encodeFeed(T0 + 1800, [bus('101', 1013, 4000, T0 + 1795)]) };
+        const recorder = new Recorder(newTimetable());
+        recorder.warmUp([mislabelled]);
+        recorder.addHour(HOUR, bunchedCopies(3));
+        const day = recorder.days.get('2026-07-15');
+        assert.equal(day.network.copies, 3);
+        assert.equal(day.skipped.repeats, 0);
+    });
+
     test('a run that starts cold is shown the copies before, so a parked bus is not a bunch', () => {
         // 'old' is listed under the 06:00 trip, which finished ninety minutes ago, and has not
         // moved. The other two are 3,000 m apart, exactly as scheduled.
@@ -657,6 +670,24 @@ describe('record tools, end to end', () => {
         assert.equal(day.groups['X:0'].together, 4);
         assert.equal(day.network.copies, 4);
         assert.equal(JSON.parse(readFileSync(join(dir, 'record', 'state.json'), 'utf8')).lastHour, '2026-07-15T13');
+    });
+
+    test('the record comes out the same in two runs as in one', () => {
+        // A second hour of copies: the same two buses an hour later, on the trips of that hour.
+        const later = Array.from({ length: 12 }, (_, i) => {
+            const t = T0 + 3600 + i * 300;
+            return { atSeconds: t, bytes: encodeFeed(t, [bus('101', 1016, 2000 + i * 500, t - 5), bus('102', 1017, 2300 + i * 500, t - 8)]) };
+        });
+        writeFileSync(join(dir, 'archive', '2026-07-15T13.bin'), encodeBundle(later));
+
+        build('2026-07-15T15:30:00Z');
+        const inOne = readFileSync(dayFile('2026-07-15'), 'utf8');
+        rmSync(join(dir, 'record'), { recursive: true });
+
+        build('2026-07-15T14:05:00Z');      // the hour from 13:00 has not settled yet
+        assert.deepEqual(JSON.parse(readFileSync(dayFile('2026-07-15'), 'utf8')).hours, [HOUR]);
+        build('2026-07-15T15:30:00Z');
+        assert.equal(readFileSync(dayFile('2026-07-15'), 'utf8'), inOne);
     });
 
     test('if the relay cannot be reached, the old count stays until the new one can be made', () => {
