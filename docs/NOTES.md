@@ -80,6 +80,13 @@ a number. Four things were wrong, and all four made the buses look worse than th
   first and exposed a worse fault on the way: the warm-up was also showing the engine the
   mislabelled copies above, which made the count throw away the ten good copies after them. A
   record anyone is invited to recount has to give the same answer however it is recounted.
+- Filing a late batch under its true times left a smaller fault behind. On 2 December the 15:50
+  batch began at 15:57 and ran to 16:05 while the 16:00 batch ran beside it. The recorder reads
+  the hours in order, so it met 16:00, 16:02 and 16:04 after 16:05, took them for copies it
+  already had and counted three as repeats: 717 copies that day, not 720. No reading was wrong
+  and the stretch still had a copy every two minutes; what was really lost was 15:50 to 15:57,
+  when nothing was taken. A late batch now stops when the next one is due. That day's count is
+  left as it stands.
 
 ## Working out what "scheduled" means
 

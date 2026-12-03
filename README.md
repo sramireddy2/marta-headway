@@ -85,7 +85,7 @@ Node 22. Java 21 is needed once, to build the timetable from MARTA's published f
 ```bash
 ./mvnw -q -pl headway-gtfs compile exec:java "-Dexec.skip=false" "-Dexec.mainClass=dev.headway.gtfs.SiteDataExporter"
 npm run dev        # http://localhost:8788/ against MARTA's live feed
-npm test           # 153 tests: the calculation, the relay and the record
+npm test           # 154 tests: the calculation, the relay and the record
 ```
 
 On Windows use `.\mvnw.cmd` in place of `./mvnw`.
@@ -113,7 +113,7 @@ On Windows use `.\mvnw.cmd` in place of `./mvnw`.
 
 ### How it is checked
 
-- **Tests.** 153 JavaScript and 213 Java tests. Those for the calculation use invented buses whose right answer is arithmetic.
+- **Tests.** 154 JavaScript and 213 Java tests. Those for the calculation use invented buses whose right answer is arithmetic.
 - **A recount from the raw copies.** The record's first days were counted again from the archived feed by a separate script, and copies used and buses reporting matched exactly. Rebuilt with the project's own tools, the day files come out byte for byte the same whether that is done in one run or many.
 - **What the recount changed.** It showed parked and finished buses being measured as if they were running: a third of "running together" readings had one in the deciding pair. With those left out, evenly spaced time went from 72% to 80%, and the two days were recounted before any figure was quoted.
 

@@ -194,8 +194,12 @@ async function archiveBatch(event, env) {
             + ' minutes late and was not filed.');
         return;
     }
+    // A batch that begins a little late stops when the next one is due. On 2 December 2026 the
+    // 15:50 batch began at 15:57 and went on to 16:05, beside the 16:00 batch: three copies taken
+    // after the hour were filed in the hour before, and whoever read the hours in order met
+    // 16:00, 16:02 and 16:04 after 16:05 and took them for copies it already had.
     const copies = [];
-    for (let i = 0; i < BATCH_COPIES; i++) {
+    for (let i = 0; i < BATCH_COPIES && late + i * COPY_EVERY_MS < BATCH_COPIES * COPY_EVERY_MS; i++) {
         await sleep(began + i * every - Date.now());
 
         let entry = null;

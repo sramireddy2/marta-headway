@@ -158,11 +158,29 @@ describe('relay archive', () => {
     });
 
     test('a batch that begins a few minutes late is filed under the times it was really taken', async () => {
-        now = Date.parse('2026-07-15T12:13:00Z');
+        now = Date.parse('2026-07-15T12:11:30Z');
         await tick(Date.parse('2026-07-15T12:10:00Z'));
         const copies = stored('b/2026-07-15T12/10');
-        assert.deepEqual(copies.map(c => new Date(c.atSeconds * 1000).toISOString().slice(11, 16)),
-            ['12:13', '12:15', '12:17', '12:19', '12:21']);
+        assert.deepEqual(copies.map(c => new Date(c.atSeconds * 1000).toISOString().slice(11, 19)),
+            ['12:11:30', '12:13:30', '12:15:30', '12:17:30', '12:19:30']);
+    });
+
+    test('a late batch stops when the next one is due, so the two never take the same minutes', async () => {
+        // What happened on 2 December 2026: the 15:50 firing arrived at 15:57 and ran on to 16:05.
+        const times = key => stored(key).map(c => new Date(c.atSeconds * 1000).toISOString().slice(11, 16));
+        now = Date.parse('2026-07-15T12:57:05Z');
+        await tick(Date.parse('2026-07-15T12:50:00Z'));
+        assert.equal(upstream, 2, 'MARTA is asked only for the copies that fit');
+        assert.deepEqual(times('b/2026-07-15T12/50'), ['12:57', '12:59'], 'nothing taken after the hour is filed in it');
+
+        now = Date.parse('2026-07-15T13:00:05Z');
+        await tick(Date.parse('2026-07-15T13:00:00Z'));
+        assert.deepEqual(times('b/2026-07-15T13/00'), ['13:00', '13:02', '13:04', '13:06', '13:08']);
+
+        // A copy that would fall exactly when the next batch is due is the next batch's to take.
+        now = Date.parse('2026-07-15T13:12:00Z');
+        await tick(Date.parse('2026-07-15T13:10:00Z'));
+        assert.deepEqual(times('b/2026-07-15T13/10'), ['13:12', '13:14', '13:16', '13:18']);
     });
 
     test('a batch that begins a whole batch late is not filed: its copies belong to the next one', async () => {
