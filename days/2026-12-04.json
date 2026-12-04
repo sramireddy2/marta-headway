@@ -6,11 +6,13 @@
   "hours": [
     "2026-12-04T05",
     "2026-12-04T06",
-    "2026-12-04T07"
+    "2026-12-04T07",
+    "2026-12-04T08"
   ],
   "tripHours": [
     "2026-12-04T05",
-    "2026-12-04T06"
+    "2026-12-04T06",
+    "2026-12-04T07"
   ],
   "skipped": {
     "repeats": 0,
@@ -19,33 +21,33 @@
     "missed": 0
   },
   "network": {
-    "copies": 90,
-    "reporting": 3931,
-    "onTrip": 3931,
+    "copies": 120,
+    "reporting": 3954,
+    "onTrip": 3954,
     "scheduled": 4407,
     "matched": 2060,
-    "directions": 2392,
+    "directions": 2397,
     "measured": 248,
     "even": 202,
     "problems": 46,
-    "running": 2241,
-    "setAside": 826,
+    "running": 2242,
+    "setAside": 830,
     "tripsDue": 348,
     "tripsSeen": 188
   },
   "periods": {
     "night": {
-      "copies": 90,
-      "reporting": 3931,
-      "onTrip": 3931,
+      "copies": 120,
+      "reporting": 3954,
+      "onTrip": 3954,
       "scheduled": 4407,
       "matched": 2060,
-      "directions": 2392,
+      "directions": 2397,
       "measured": 248,
       "even": 202,
       "problems": 46,
-      "running": 2241,
-      "setAside": 826,
+      "running": 2242,
+      "setAside": 830,
       "tripsDue": 258,
       "tripsSeen": 145
     },
@@ -187,7 +189,7 @@
     "140:1": {"route":"140","direction":1,"headsign":"Brookside Pkwy via Windward P&R","seen":30,"measured":14,"together":11,"bunched":3,"even":0,"spread":0,"longGap":0,"scheduled":86,"matched":53,"tripsDue":4,"tripsSeen":3,"headway":16800,"wait":[9280,6208308],"where":[0,0,0,0,0,0,2,5,7,0],"periods":{"night":[30,14,11,3,0,0,0,86,53,3,2],"evening":[0,0,0,0,0,0,0,0,0,1,1]}},
     "162:0": {"route":"162","direction":0,"headsign":"Oakland City Stn","seen":14,"measured":0,"together":0,"bunched":0,"even":0,"spread":0,"longGap":0,"scheduled":14,"matched":6,"tripsDue":3,"tripsSeen":1,"headway":0,"wait":[0,0],"where":[0,0,0,0,0,0,0,0,0,0],"periods":{"night":[14,0,0,0,0,0,0,14,6,2,1],"evening":[0,0,0,0,0,0,0,0,0,1,0]}},
     "162:1": {"route":"162","direction":1,"headsign":"Myrtle Dr","seen":11,"measured":0,"together":0,"bunched":0,"even":0,"spread":0,"longGap":0,"scheduled":26,"matched":11,"tripsDue":4,"tripsSeen":2,"headway":0,"wait":[0,0],"where":[0,0,0,0,0,0,0,0,0,0],"periods":{"night":[11,0,0,0,0,0,0,26,11,4,2]}},
-    "165:0": {"route":"165","direction":0,"headsign":"HE Holmes Stn","seen":30,"measured":3,"together":0,"bunched":0,"even":0,"spread":3,"longGap":0,"scheduled":50,"matched":33,"tripsDue":3,"tripsSeen":2,"headway":5400,"wait":[9188,28156950],"where":[0,0,0,0,0,0,0,0,0,0],"periods":{"night":[30,3,0,0,0,3,0,50,33,2,1],"evening":[0,0,0,0,0,0,0,0,0,1,1]}},
+    "165:0": {"route":"165","direction":0,"headsign":"HE Holmes Stn","seen":35,"measured":3,"together":0,"bunched":0,"even":0,"spread":3,"longGap":0,"scheduled":50,"matched":33,"tripsDue":3,"tripsSeen":2,"headway":5400,"wait":[9188,28156950],"where":[0,0,0,0,0,0,0,0,0,0],"periods":{"night":[35,3,0,0,0,3,0,50,33,2,1],"evening":[0,0,0,0,0,0,0,0,0,1,1]}},
     "165:1": {"route":"165","direction":1,"headsign":"College Park Stn","seen":41,"measured":18,"together":0,"bunched":10,"even":8,"spread":0,"longGap":0,"scheduled":91,"matched":61,"tripsDue":4,"tripsSeen":3,"headway":34200,"wait":[32872,52120112],"where":[0,2,1,0,2,2,2,1,0,0],"periods":{"night":[41,18,0,10,8,0,0,91,61,3,2],"evening":[0,0,0,0,0,0,0,0,0,1,1]}},
     "178:0": {"route":"178","direction":0,"headsign":"Lakewood Stn","seen":0,"measured":0,"together":0,"bunched":0,"even":0,"spread":0,"longGap":0,"scheduled":10,"matched":0,"tripsDue":1,"tripsSeen":0,"headway":0,"wait":[0,0],"where":[0,0,0,0,0,0,0,0,0,0],"periods":{"night":[0,0,0,0,0,0,0,10,0,1,0]}},
     "178:1": {"route":"178","direction":1,"headsign":"Hamilton Blvd","seen":0,"measured":0,"together":0,"bunched":0,"even":0,"spread":0,"longGap":0,"scheduled":10,"matched":0,"tripsDue":2,"tripsSeen":0,"headway":0,"wait":[0,0],"where":[0,0,0,0,0,0,0,0,0,0],"periods":{"night":[0,0,0,0,0,0,0,10,0,1,0],"evening":[0,0,0,0,0,0,0,0,0,1,0]}},
@@ -224,6 +226,7 @@
   "seenTrips": {
     "2026-12-04T05": [11695223,1,102,2,3,477,20,19,1,1319,1,1,1,57,1,1,1,1,513,1,1,37,2,1,508,41,495,532,1,39,1490,1,77,2,3,1,506,1,40,1447,38,1,487,40,1,726,60,31,509,19,20,386,406,28,978,1,72,1,2,2,1,512,1,1,39,381,250,20,1,709,29,28,1572,1,932,19,717,11,63,1017,1,74,1,3,378,1,27,3,512,1,32,1,6,977,1,1,74,1,1,1,1,1,780,19,1,375,1,29,1,2027,1,1,75,1,395,505,2,37,2,1,264,1,20,970,19,79,18,1,1,2,916,7,4,69,2,1,766,1,59,2,1318,20,7,494,1,38,1,817,495,39,1,1015,1,37,1,494,37,1,526,993,83,1,513,1,1,38,1,1559,18,38,27,1,744,58,2,521,2,36,1,1,2,1025,38,787,1,38,2,365,29,405,2,17,2,1272,1,3,1482,1,19,6582,1,1,1,97,1,1,1,9401,1,26,1,24,1,511,18,1,21,27404,2,64,4,1414,38,870,1,1,1,1,78,1,1,1],
     "2026-12-04T06": [11695224,104,1842,60,1,1,514,40,3189,1,2033,3769,1,512,2,39,1,650,1,4018,1081,78,1,377,31,1532,77,1,1,799,406,2027,1,1,1018,265,1110,916,11,72,826,2,1338,501,1,3503,41,1551,1616,30,1363,38,2,1891,801,2797,6585,1,99,9454,30350,1,2,79,1,1,1],
-    "2026-12-04T07": [11707332,7849,1205,2028,3310,83,2166,502,29772,30435]
+    "2026-12-04T07": [11707332,7849,1205,2028,3310,83,2166,502,29772,30435],
+    "2026-12-04T08": [11704823,7222,8684,11810,1106]
   }
 }
