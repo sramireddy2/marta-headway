@@ -35,14 +35,22 @@ const KEPT_DAYS = 21;
 /** An hour is asked for once it has been over this long, so its last copy has been written. */
 const SETTLE_MS = 70 * 60_000;
 
-/**
- * An hour the timetable does not cover is left for a later run for this long before it is given
- * up on. On the morning MARTA's timetable changes, the site is still serving the old one for a
- * few hours; those hours wait for the new one instead of being thrown away.
- */
-const WAIT_FOR_TIMETABLE_MS = 3 * 24 * 3_600_000;
-
 const HOUR_MS = 3_600_000;
+
+/**
+ * An hour that comes after the timetable has run out waits for the next timetable for as long as
+ * the relay still has its copies, less a day so that none expires in the middle of a run. On the
+ * morning MARTA's timetable changes, the site is still serving the old one for a few hours; and
+ * if MARTA is late with the new one, the hours since are not thrown away for want of patience.
+ */
+const WAIT_FOR_NEXT_TIMETABLE_MS = (KEPT_DAYS - 1) * 24 * HOUR_MS;
+
+/**
+ * An hour the timetable does not cover for any other reason - it began after that day, or has a
+ * hole there - is not going to be covered by a later one either. It is left a few days in case
+ * the wrong timetable was published by mistake, then given up on so the record can move on.
+ */
+const WAIT_FOR_A_CORRECTION_MS = 3 * 24 * HOUR_MS;
 
 /**
  * With no record yet, look this far back. Every hour asked for costs the relay one of its 1,000
@@ -166,10 +174,13 @@ async function main() {
             break;
         }
         // Judged against a timetable that was not in force that day, every verdict would be
-        // wrong. Such an hour waits a few days for the site to be serving the right timetable;
-        // after that it is left out of the record and said so, not guessed at.
-        const covered = !bundle || timetable.covers(agencyClock(next).dateKey);
-        if (!covered && now - next < WAIT_FOR_TIMETABLE_MS) {
+        // wrong. Such an hour waits for the site to be serving the right timetable: as long as
+        // its copies are kept if the timetable has simply run out, a few days otherwise. After
+        // that it is left out of the record and said so, not guessed at.
+        const dateKey = agencyClock(next).dateKey;
+        const covered = !bundle || timetable.covers(dateKey);
+        const patience = timetable.endsBefore(dateKey) ? WAIT_FOR_NEXT_TIMETABLE_MS : WAIT_FOR_A_CORRECTION_MS;
+        if (!covered && now - next < patience) {
             console.warn('Stopping at ' + hour + ': the timetable the site is serving does not cover that day yet. '
                 + 'The next run picks up here.');
             break;

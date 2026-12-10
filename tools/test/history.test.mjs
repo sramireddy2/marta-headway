@@ -754,19 +754,57 @@ describe('record tools, end to end', () => {
         assert.deepEqual([again.method, again.network.copies], [METHOD, 1]);
     });
 
-    test('an hour the timetable does not cover waits a few days for one that does, then is given up', () => {
-        // The invented timetable ends on 31 December 2026.
-        const t = Date.parse('2027-01-05T12:00:00Z') / 1000;
-        writeFileSync(join(dir, 'archive', '2027-01-05T12.bin'),
+    /** One copy at the top of `hour`, with the record standing two hours before it. */
+    const oneCopyAt = hour => {
+        const t = Date.parse(hour + ':00:00Z') / 1000;
+        writeFileSync(join(dir, 'archive', hour + '.bin'),
             encodeBundle([{ atSeconds: t, bytes: encodeFeed(t, [bus('101', 1010, 4000, t - 5)]) }]));
         mkdirSync(join(dir, 'record'), { recursive: true });
-        writeFileSync(join(dir, 'record', 'state.json'), JSON.stringify({ v: 1, lastHour: '2027-01-05T10' }));
+        const before = new Date(t * 1000 - 2 * 3_600_000).toISOString().slice(0, 13);
+        writeFileSync(join(dir, 'record', 'state.json'), JSON.stringify({ v: 1, lastHour: before }));
+    };
+
+    test('an hour after the timetable ran out waits for the next one as long as its copies are kept', () => {
+        // The invented timetable ends on 31 December 2026.
+        oneCopyAt('2027-01-05T12');
 
         assert.match(build('2027-01-05T14:30:00Z'), /Looked at 1 hours; 0 had copies/);
         assert.equal(lastHour(), '2027-01-05T11', 'it stops at the hour it cannot judge and leaves it for later');
 
-        assert.match(build('2027-01-09T14:30:00Z'), /1 fell outside the timetable/);
-        assert.equal(lastHour(), '2027-01-09T13');
+        // MARTA is two weeks late with the new timetable. The hour is still waiting for it.
+        assert.match(build('2027-01-19T14:30:00Z'), /Looked at 0 hours; .* 0 fell outside the timetable/);
+        assert.equal(lastHour(), '2027-01-05T11');
+
+        // A day before the relay lets the copies go, there is nothing left to wait for.
+        assert.match(build('2027-01-25T14:30:00Z'), /1 fell outside the timetable/);
+        assert.equal(lastHour(), '2027-01-25T13');
+    });
+
+    test('an hour waiting for the next timetable is counted when it comes, however long that took', () => {
+        oneCopyAt('2027-01-05T12');
+        build('2027-01-19T14:30:00Z');
+        assert.equal(lastHour(), '2027-01-05T11');
+
+        // The new timetable: the same service, published for the year that follows.
+        const { timetableJson } = tinyFeed();
+        timetableJson.validFrom = '20270101';
+        timetableJson.validTo = '20271231';
+        timetableJson.calendar.weekly = timetableJson.calendar.weekly.map(([id, mask]) => [id, mask, '20270101', '20271231']);
+        writeFileSync(join(dir, 'data', 'timetable.json'), JSON.stringify(timetableJson));
+
+        assert.match(build('2027-01-19T14:30:00Z'), /1 had copies \(1 in all\), 0 fell outside the timetable/);
+        assert.deepEqual(JSON.parse(readFileSync(dayFile('2027-01-05'), 'utf8')).hours, ['2027-01-05T12']);
+    });
+
+    test('an hour from before the timetable began waits only a few days: no later timetable will cover it', () => {
+        // The invented timetable begins on 1 June 2026.
+        oneCopyAt('2026-05-20T12');
+
+        assert.match(build('2026-05-20T14:30:00Z'), /Looked at 1 hours; 0 had copies/);
+        assert.equal(lastHour(), '2026-05-20T11');
+
+        assert.match(build('2026-05-24T14:30:00Z'), /1 fell outside the timetable/);
+        assert.equal(lastHour(), '2026-05-24T13');
     });
 
     test('one too old to count again is kept as it was, published, and left out of every total', () => {

@@ -204,6 +204,10 @@ describe('timetable', () => {
     test('the timetable knows when it has expired', () => {
         assert.equal(timetable.covers('20260715'), true);
         assert.equal(timetable.covers('20270115'), false);
+        // Run out is not the same as not begun: only the first is worth waiting on.
+        assert.equal(timetable.endsBefore('20270115'), true);
+        assert.equal(timetable.endsBefore('20260715'), false);
+        assert.equal(timetable.endsBefore('20260115'), false);
     });
 
     test('an unknown file format fails loudly', () => {

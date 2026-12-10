@@ -87,6 +87,16 @@ a number. Four things were wrong, and all four made the buses look worse than th
   and the stretch still had a copy every two minutes; what was really lost was 15:50 to 15:57,
   when nothing was taken. A late batch now stops when the next one is due. That day's count is
   left as it stands.
+- MARTA's timetable was published to run out on 11 December, and the day before I read what
+  would happen. The record job checked that the timetable covered today before doing anything,
+  a check written for publishing the site. After midnight on the last day it would have failed
+  with two hours of that day still uncounted, and the timetable that could count them would
+  be replaced by the next one. The record is about hours already over, so it now asks only
+  whether the timetable covers each hour's day. An hour after the timetable's end waits for
+  the next timetable as long as the relay keeps its copies, twenty days, not three; an hour
+  from before a timetable began still waits only three, since nothing later will cover it.
+  Rehearsed on real copies by cutting the timetable short at 8 December: the record stopped
+  at midnight, waited, and counted the 9th byte for byte the same when the timetable came back.
 
 ## Working out what "scheduled" means
 

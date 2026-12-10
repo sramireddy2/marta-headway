@@ -50,13 +50,18 @@ jobs:
       # The verdicts depend on the timetable. Using the copy the site is serving means the record
       # is judged against exactly what visitors' browsers are using, without a five-minute Java
       # build on every run.
+      #
+      # The files are checked for being whole, but not for covering today (--any-day). The hours
+      # counted here are already over, and build.mjs asks of each one whether the timetable
+      # covers its day. On the night a timetable runs out, the run after midnight still has the
+      # last two hours of its last day to count, and this is the only timetable that can.
       - name: Fetch the timetable the site is serving
         run: |
           site="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}"
           mkdir -p site/data
           curl -fsS --retry 3 -o site/data/timetable.json "$site/data/timetable.json"
           curl -fsS --retry 3 -o site/data/shapes.json "$site/data/shapes.json"
-          node tools/check-site-data.mjs site/data
+          node tools/check-site-data.mjs site/data --any-day
 
       - name: Check out the record so far
         run: |

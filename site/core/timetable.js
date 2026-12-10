@@ -279,6 +279,15 @@ export class Timetable {
     }
 
     /**
+     * Whether the date is later than everything this timetable was published for: the timetable
+     * has run out, and the one that follows it may cover the date. False for a date before it
+     * began or in a hole in the middle, which no later timetable is going to reach back for.
+     */
+    endsBefore(dateKey) {
+        return this.weekly.length > 0 && this.weekly.every(s => dateKey > s.end);
+    }
+
+    /**
      * What the timetable says for one route and direction at one moment.
      *
      * The same calculation as ScheduleIndex.scheduledFor: take the trips whose service runs today
