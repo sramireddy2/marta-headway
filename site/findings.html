@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en" class="scrolls">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Findings — Headway</title>
+<meta name="description" content="What a record of MARTA's live bus feed shows: how much of the timetable appears in it, when and where buses bunch, and what only MARTA can answer. An independent project.">
+<meta name="theme-color" content="#10244a">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Headway — what the record of Atlanta's buses shows">
+<meta property="og:description" content="How much of MARTA's timetable appears in its live feed, when and where buses bunch, and what only MARTA can answer.">
+<meta property="og:url" content="https://sramireddy2.github.io/marta-headway/findings.html">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2310244a'/%3E%3Cpath d='M4 16h24' stroke='%23f1ebdd' stroke-width='1.5'/%3E%3Ccircle cx='8' cy='16' r='3.6' fill='%23d8381c' stroke='%23f1ebdd' stroke-width='1.2'/%3E%3Ccircle cx='14' cy='16' r='3.6' fill='%23d8381c' stroke='%23f1ebdd' stroke-width='1.2'/%3E%3Ccircle cx='25' cy='16' r='3.6' fill='%23f1ebdd'/%3E%3C/svg%3E">
+
+<script>
+  if (location.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+    location.replace('https://' + location.host + location.pathname + location.search + location.hash);
+  }
+</script>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@600;700;800&family=Overpass:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Overpass+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="titleblock">
+  <a class="tb-brand" href="./" aria-label="Headway, live map">
+    <svg class="brand-mark" viewBox="0 0 40 16" aria-hidden="true">
+      <path d="M1 8h38" />
+      <circle class="close" cx="6" cy="8" r="4" />
+      <circle class="close" cx="14" cy="8" r="4" />
+      <circle class="even" cx="33" cy="8" r="4" />
+    </svg>
+    <span class="brand-name">Headway</span>
+  </a>
+
+  <div class="tb-cell tb-project">
+    <span>Sheet</span>
+    <b>Findings: what the record shows, and what it cannot</b>
+  </div>
+  <div class="tb-cell tb-source">
+    <span>Covers</span>
+    <b id="f-range">–</b>
+  </div>
+  <div class="tb-cell tb-reading">
+    <span>Added to</span>
+    <b id="f-updated">–</b>
+  </div>
+
+  <nav class="tb-nav" aria-label="Headway">
+    <a href="./">Live map</a>
+    <a href="record.html">Record</a>
+    <a href="https://github.com/sramireddy2/marta-headway" rel="noopener" class="tb-opt">Source</a>
+  </nav>
+</header>
+
+<main class="report brief">
+
+  <header class="report-head" style="--i:0">
+    <p class="eyebrow">Findings</p>
+    <h1>What the record shows</h1>
+    <p class="lede" id="f-lede">Loading the record.</p>
+
+    <dl class="facts">
+      <div><dt>Days covered</dt><dd id="fact-days">–</dd></div>
+      <div><dt>Readings taken</dt><dd id="fact-readings">–</dd></div>
+      <div><dt>Scheduled trips checked</dt><dd id="fact-trips">–</dd></div>
+      <div><dt>Routes in the timetable</dt><dd id="fact-routes">–</dd></div>
+    </dl>
+
+    <p class="caution" id="f-caution" hidden></p>
+  </header>
+
+  <section class="plank" id="coverage-plank" style="--i:1" aria-labelledby="coverage-title" hidden>
+    <h2 id="coverage-title"><span class="key"></span>Trips missing from the live feed</h2>
+    <p class="claim" id="coverage-claim"></p>
+    <p class="also" id="coverage-also"></p>
+
+    <figure class="figure">
+      <div class="bars many" id="coverage-bars"></div>
+      <figcaption><b>Figure 1.</b> <span id="coverage-caption"></span></figcaption>
+    </figure>
+    <details class="tableview">
+      <summary>Show every route as a table</summary>
+      <table class="plain" id="coverage-table">
+        <thead><tr><th>Route</th><th>Scheduled trips in the record</th><th>Appeared in the feed</th><th>Share</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </details>
+
+    <div class="notes">
+      <div>
+        <h3>Why it matters</h3>
+        <p>Every app and sign that says when a MARTA bus is coming reads this feed. A trip that
+          is not in it is a bus a rider cannot see coming, whether or not it ran.</p>
+      </div>
+      <div class="cannot">
+        <h3>What the record cannot tell</h3>
+        <p>Whether a missing trip did not run, or ran without reporting. From outside the two
+          look the same. MARTA's own vehicle records can tell them apart; this record cannot,
+          and does not claim that any trip was not run.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="plank" id="when-plank" style="--i:2" aria-labelledby="when-title" hidden>
+    <h2 id="when-title"><span class="key"></span>When buses bunch</h2>
+    <p class="claim" id="when-claim"></p>
+
+    <ul class="keyline" aria-label="Key">
+      <li><i class="glyph severe-bunching"></i>Running together</li>
+      <li><i class="glyph bunching"></i>Bunched</li>
+      <li><i class="glyph on-schedule"></i>Evenly spaced</li>
+      <li><i class="glyph gapping"></i>Spread out</li>
+      <li><i class="glyph severe-gapping"></i>Long gap</li>
+    </ul>
+
+    <div class="pair">
+      <figure class="figure">
+        <div class="rows" id="when-rows"></div>
+        <figcaption><b>Figure 2.</b> Weekdays, by part of the day: the share of judged time in
+          each state, and the share bunched. <span id="when-caption"></span></figcaption>
+      </figure>
+      <div class="notes stacked">
+        <div>
+          <h3>Why it matters</h3>
+          <p>Bunching is not spread through the day. Knowing the hours it gathers in says when
+            holding a bus at a stop, or sending one out a few minutes apart from the last, would
+            do the most good.</p>
+        </div>
+        <div class="cannot">
+          <h3>What the record cannot tell</h3>
+          <p>Why. Traffic, crowds at stops and buses leaving the terminal together all end the
+            same way, and the record sees only how it ended.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="plank" id="tiers-plank" style="--i:3" aria-labelledby="tiers-title" hidden>
+    <h2 id="tiers-title"><span class="key"></span>Frequent routes against the rest</h2>
+    <p class="claim" id="tiers-claim"></p>
+
+    <div class="pair">
+      <figure class="figure">
+        <div id="tiers"></div>
+        <figcaption><b>Figure 3.</b> The share of judged time in each state, on frequent routes
+          and on all the others.</figcaption>
+      </figure>
+      <div class="notes stacked">
+        <div>
+          <h3>Why it matters</h3>
+          <p>On a route that runs this often nobody reads a timetable. People turn up and wait,
+            so the gap between buses is the service, and two buses together are one bus followed
+            by a double wait.</p>
+        </div>
+        <div class="cannot">
+          <h3>What the record cannot tell</h3>
+          <p>How much of the difference is simply more buses. A direction is judged on its
+            closest pair, and one with more buses out has more pairs that could be close. Nor
+            does it know how many people were waiting: it counts buses, not riders.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="plank" id="routes-plank" style="--i:4" aria-labelledby="routes-title" hidden>
+    <h2 id="routes-title"><span class="key"></span>Where to look first</h2>
+    <p class="claim" id="routes-claim"></p>
+    <p class="also" id="routes-also"></p>
+
+    <ul class="keyline" aria-label="Key">
+      <li><i class="glyph severe-bunching"></i>Running together</li>
+      <li><i class="glyph bunching"></i>Bunched</li>
+      <li><i class="glyph on-schedule"></i>Evenly spaced</li>
+      <li><i class="glyph gapping"></i>Spread out</li>
+      <li><i class="glyph severe-gapping"></i>Long gap</li>
+    </ul>
+
+    <div class="worst" id="worst" role="table" aria-label="The most bunched directions">
+      <div class="worst-head" role="row">
+        <span role="columnheader">Route</span>
+        <span role="columnheader">Toward</span>
+        <span role="columnheader">Share of judged time in each state</span>
+        <span role="columnheader" class="num">Bunched</span>
+        <span role="columnheader" class="num">Judged</span>
+        <span role="columnheader">Where on the route it bunched</span>
+      </div>
+      <div id="worst-rows"></div>
+    </div>
+    <p class="foot-note" id="worst-note"></p>
+
+    <figure class="figure along" id="along-figure" hidden>
+      <div id="along"></div>
+      <figcaption><b>Figure 4.</b> <span id="along-caption"></span></figcaption>
+    </figure>
+
+    <div class="notes">
+      <div>
+        <h3>Why it matters</h3>
+        <p>Bunching is not shared out evenly between routes, so work on a few of them reaches a
+          large part of it. The strip beside each direction shows where on the route its buses
+          were when they were close together: the stretch to look at for signals, stops and
+          lanes.</p>
+      </div>
+      <div class="cannot">
+        <h3>What the record cannot tell</h3>
+        <p>Where the bunching began. Two buses seen together two thirds of the way along may
+          have started closing up at the terminal. The strip shows where it had happened, not
+          where it started.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="plank" id="ask-plank" style="--i:5" aria-labelledby="ask-title" hidden>
+    <h2 id="ask-title"><span class="key"></span>What only MARTA can answer</h2>
+    <ol class="findings" id="ask"></ol>
+    <p class="foot-note">These are questions, not charges. The record is taken from outside,
+      from what MARTA publishes, and each of these needs something only MARTA holds.</p>
+  </section>
+
+  <section class="plank" style="--i:6" aria-labelledby="trust-title">
+    <h2 id="trust-title"><span class="key"></span>How far to trust this</h2>
+    <ul class="limits" id="trust">
+      <li><b>Every figure is a count.</b> A copy of MARTA's public feed of bus positions is kept
+          every two minutes and judged against MARTA's own published timetable, exactly as the
+          live map judges it. Each figure here counts those copies.</li>
+      <li id="trust-days" hidden></li>
+      <li><b>A route is named only with a lot behind it.</b> A direction is listed for bunching once
+          it has been judged for <span id="trust-hours">20</span> hours, and a route for being
+          missing from the feed once <span id="trust-trips">100</span> of its trips were
+          scheduled in the days covered. Anything thinner is in
+          <a href="record.html">the record</a>, listed but not pointed at.</li>
+      <li><b>Bunching is the firm figure, so the list is ranked on it.</b> Two buses seen close
+          together were close together. A long gap is less sure: it may be a bus that ran
+          without reporting, which is why no route is ranked here on its gaps.</li>
+      <li><b>Shares are of judged time only.</b> A direction is judged when it has two buses out
+          and a timetable to compare them with. Time it could not be judged is left out, not
+          counted as fine.</li>
+      <li><b>Every sentence is written by rule.</b> The same rules write this sheet each time the
+          record is added to, and a finding without enough readings behind it is left off. The
+          figures will move as more days are recorded.</li>
+      <li><b>It can be checked.</b> The raw copies are kept for three weeks, and the code that
+          counts them is public, so anyone can recompute a figure and say where it is wrong.</li>
+    </ul>
+    <p class="smallprint">
+      Every route and every day is in <a href="record.html">the record</a>; how a route is judged
+      is in <a href="./#method">the method</a>. The same data as files:
+      <a href="data/history.json">history.json</a> and
+      <a href="https://github.com/sramireddy2/marta-headway/blob/main/docs/API.md" rel="noopener">how to read it</a>.
+      Headway is an independent project and is not affiliated with or endorsed by MARTA.
+    </p>
+  </section>
+</main>
+
+<script type="module" src="findings.js"></script>
+</body>
+</html>

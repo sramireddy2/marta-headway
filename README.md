@@ -6,12 +6,13 @@
 
 [**Live map**](https://sramireddy2.github.io/marta-headway/) &nbsp;·&nbsp;
 [**The record**](https://sramireddy2.github.io/marta-headway/record.html) &nbsp;·&nbsp;
+[**Findings**](https://sramireddy2.github.io/marta-headway/findings.html) &nbsp;·&nbsp;
 [**Method**](https://sramireddy2.github.io/marta-headway/#method) &nbsp;·&nbsp;
 [**Open data**](docs/API.md)
 
 [![Publish site](https://github.com/sramireddy2/marta-headway/actions/workflows/site.yml/badge.svg)](https://github.com/sramireddy2/marta-headway/actions/workflows/site.yml)
 [![Record history](https://github.com/sramireddy2/marta-headway/actions/workflows/history.yml/badge.svg)](https://github.com/sramireddy2/marta-headway/actions/workflows/history.yml)
-![Tests](https://img.shields.io/badge/tests-213_Java_%2B_153_JavaScript-14233f?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-213_Java_%2B_179_JavaScript-14233f?style=flat-square)
 [![Data](https://img.shields.io/badge/data-open%2C_no_key-178f63?style=flat-square)](docs/API.md)
 [![License](https://img.shields.io/badge/license-MIT-d8381c?style=flat-square)](LICENSE)
 
@@ -35,6 +36,7 @@ On a frequent route nobody reads a timetable, so the gap between buses *is* the 
 | :--- | :--- |
 | **[Live map](https://sramireddy2.github.io/marta-headway/)** | Every bus reporting to MARTA's feed, coloured by how its route is spaced. Pick a route for a plain-language verdict per direction. Updates every 20 seconds. |
 | **[The record](https://sramireddy2.github.io/marta-headway/record.html)** | What the buses were doing on past days: evenly spaced time, bunching by time of day, frequent routes against the rest, how many scheduled trips appeared in MARTA's feed, and every route and direction ranked. |
+| **[Findings](https://sramireddy2.github.io/marta-headway/findings.html)** | The few things in the record that someone could act on: trips and routes missing from the live feed, when buses bunch, frequent routes against the rest, and the directions to look at first. Each comes with what it rests on, what the record cannot tell, and the question it leaves for MARTA. A route is named only after 20 hours of being judged. |
 | **[Open data](docs/API.md)** | The record, each day in full, raw copies of the feed and the timetable, as plain files. No key, no sign-up. |
 
 ## How it measures
@@ -85,7 +87,7 @@ Node 22. Java 21 is needed once, to build the timetable from MARTA's published f
 ```bash
 ./mvnw -q -pl headway-gtfs compile exec:java "-Dexec.skip=false" "-Dexec.mainClass=dev.headway.gtfs.SiteDataExporter"
 npm run dev        # http://localhost:8788/ against MARTA's live feed
-npm test           # 156 tests: the calculation, the relay and the record
+npm test           # 179 tests: the calculation, the relay, the record and the findings
 ```
 
 On Windows use `.\mvnw.cmd` in place of `./mvnw`.
@@ -114,7 +116,7 @@ On Windows use `.\mvnw.cmd` in place of `./mvnw`.
 
 ### How it is checked
 
-- **Tests.** 156 JavaScript and 213 Java tests. Those for the calculation use invented buses whose right answer is arithmetic.
+- **Tests.** 179 JavaScript and 213 Java tests. Those for the calculation use invented buses whose right answer is arithmetic.
 - **A recount from the raw copies.** The record's first days were counted again from the archived feed by a separate script, and copies used and buses reporting matched exactly. Rebuilt with the project's own tools, the day files come out byte for byte the same whether that is done in one run or many.
 - **What the recount changed.** It showed parked and finished buses being measured as if they were running: a third of "running together" readings had one in the deciding pair. With those left out, evenly spaced time went from 72% to 80%, and the two days were recounted before any figure was quoted.
 

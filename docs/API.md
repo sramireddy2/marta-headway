@@ -13,7 +13,9 @@ Base addresses:
 This is an independent project and is not affiliated with or endorsed by MARTA. The underlying
 data is MARTA's public GTFS and GTFS-realtime feeds.
 
-The record can also be read as a page: <https://sramireddy2.github.io/marta-headway/record.html>.
+The record can also be read as a page: <https://sramireddy2.github.io/marta-headway/record.html>,
+and the few things in it most worth acting on are set out at
+<https://sramireddy2.github.io/marta-headway/findings.html>.
 
 ## What is available
 

@@ -6,46 +6,16 @@
  * little to rank, what the record supports saying - lives in core/history.js, where it is tested.
  */
 import {
-    rankRoutes, summarise, dayShares, totals, hoursOf, whereBunched, findings,
+    rankRoutes, summarise, dayShares, totals, whereBunched, findings,
     MIN_MEASURED, MIN_TRIPS
 } from './core/history.js';
+import {
+    PERIOD_LABELS, DAY_TYPE_LABELS, percent, whole, asDate, dayMonth, longDay, withYear, hours, esc,
+    splitBar, whereStrip
+} from './sheet.js';
 
 const $ = id => document.getElementById(id);
 const set = (id, text) => { $(id).textContent = text; };
-
-const STATES = [
-    ['together', 'severe-bunching', 'Running together'],
-    ['bunched', 'bunching', 'Bunched'],
-    ['even', 'on-schedule', 'Evenly spaced'],
-    ['spread', 'gapping', 'Spread out'],
-    ['longGap', 'severe-gapping', 'Long gap']
-];
-
-const PERIOD_LABELS = [
-    ['am', '6 to 9 AM'], ['midday', '9 AM to 3 PM'], ['pm', '3 to 7 PM'], ['evening', '7 PM to midnight'], ['night', 'Midnight to 6 AM']
-];
-const DAY_TYPE_LABELS = [['weekday', 'Weekdays'], ['saturday', 'Saturdays'], ['sunday', 'Sundays']];
-
-const percent = share => share == null ? '–' : Math.round(share * 100) + '%';
-const whole = number => Math.round(number).toLocaleString('en-US');
-
-/** "2026-11-29" as a date that does not shift with the reader's time zone. */
-const asDate = text => new Date(text + 'T12:00:00Z');
-const dayMonth = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', day: 'numeric', month: 'short' });
-const longDay = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
-const withYear = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
-
-function hours(readings, minutesPerCopy) {
-    const value = hoursOf(readings, minutesPerCopy);
-    if (value < 1) return '<1 h';
-    return value < 10 ? value.toFixed(1).replace(/\.0$/, '') + ' h' : whole(value) + ' h';
-}
-
-function esc(value) {
-    return String(value == null ? '' : value)
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
 
 let history = null;
 const choice = { window: 'last28', period: 'all', sort: 'bunched', tier: 'all', when: 'close' };
@@ -160,23 +130,6 @@ function renderDays() {
     }
 }
 
-// ---------------------------------------------------------------- bars shared by several parts
-
-/** The share of judged time in each state, as one bar split in up to five. */
-function splitBar(summary, per) {
-    if (!summary.shares || !summary.judged) {
-        return '<span class="split too-little" role="img" aria-label="Too little to judge"></span>';
-    }
-    const parts = STATES.filter(([field]) => summary.shares[field] > 0);
-    const said = parts.map(([field, , label]) => label + ' ' + percent(summary.shares[field])).join(', ');
-    return '<span class="split" role="img" aria-label="' + esc(said) + '">'
-        + parts.map(([field, css, label]) =>
-            '<i class="' + css + '" style="flex:' + (summary.shares[field] * 1000).toFixed(0) + ' 0 0" data-tip="'
-            + esc(label + ': ' + percent(summary.shares[field]) + ' of judged time, about '
-                + hours(summary.shares[field] * summary.measured, per)) + '" tabindex="0"></i>').join('')
-        + '</span>';
-}
-
 // ---------------------------------------------------------------- when, and which routes
 
 const WHEN_METRICS = {
@@ -269,11 +222,7 @@ function detail(route, per) {
 
     const where = whereBunched(route.where28);
     const strip = where
-        ? '<div class="strip" role="img" aria-label="Where along the route the bunching was">'
-            + where.shares.map((share, i) => '<i style="--depth:' + (share / Math.max(...where.shares)).toFixed(2)
-                + '" tabindex="0" data-tip="' + esc(percent(share) + ' of bunched readings were ' + (i * 10) + ' to ' + (i * 10 + 10)
-                + '% of the way along') + '"></i>').join('')
-            + '</div><div class="strip-ends"><span>First stop</span><span>' + esc(route.headsign || 'Last stop') + '</span></div>'
+        ? whereStrip(where, route.headsign)
             + '<p class="d-note">Darker is where the closest pair was most often, over ' + whole(where.total) + ' bunched readings.</p>'
         : '<p class="d-note">Too few bunched readings to say where on the route they were.</p>';
 

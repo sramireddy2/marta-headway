@@ -183,6 +183,7 @@ a:hover { color: var(--accent); }
     letter-spacing: 0.1em;
     text-transform: uppercase;
     text-decoration: none;
+    white-space: nowrap;
     cursor: pointer;
     transition: box-shadow 0.18s, background-color 0.18s;
 }
@@ -1133,6 +1134,16 @@ figcaption {
     .tile-value { font-size: 46px; }
 }
 
+/* The map's title block has five links. Below this there is not room for all of them and the
+   project line, so the findings are reached through the record, which keeps its place. */
+@media (max-width: 1100px) {
+    .tb-nav button, .tb-nav a { padding: 0 12px; }
+}
+
+@media (max-width: 1000px) {
+    .tb-nav .tb-wide { display: none; }
+}
+
 @media (max-width: 940px) {
     .tb-project b { font-size: 12.5px; }
 }
@@ -1756,3 +1767,213 @@ button.ledger-name em {
     .d-row { grid-template-columns: 104px 1fr 36px; }
     .grid tbody th { width: 40%; white-space: normal; }
 }
+
+/* ================================================================ the findings sheet */
+
+/*
+ * findings.html is the third sheet: the record read down to the few things someone could act
+ * on. Each plank is a claim, the figure it rests on, and two notes: why it matters, and what
+ * the record cannot tell. The second is ruled in the red pencil, because it is the part a
+ * reader in a hurry would skip and the part that keeps the claim honest.
+ */
+.claim {
+    max-width: 880px;
+    margin: 0 0 10px;
+    font: 600 25px/1.32 var(--text);
+    color: var(--ink);
+    text-wrap: balance;
+}
+
+.also { max-width: 820px; margin: 0; font-size: 16.5px; line-height: 1.55; color: var(--ink-2); }
+.also:empty { display: none; }
+
+.brief .plank > .figure,
+.brief .plank > .pair,
+.brief .plank > .keyline { margin-top: 28px; }
+.brief .plank > .keyline { margin-bottom: 16px; }
+
+.notes {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 22px 40px;
+    max-width: 980px;
+    margin-top: 30px;
+}
+
+.notes.stacked { grid-template-columns: 1fr; margin-top: 0; }
+
+.notes h3 {
+    margin: 0 0 7px;
+    padding-top: 10px;
+    border-top: 1.5px solid var(--ink);
+    font: 500 10.5px/1.4 var(--mono);
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--ink-2);
+}
+
+.notes p { margin: 0; font-size: 15px; line-height: 1.58; color: var(--ink-2); }
+.notes .cannot h3 { border-top-color: var(--accent); color: var(--accent); }
+
+/* A figure with its two notes beside it. */
+.pair {
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+    gap: 26px 40px;
+    align-items: start;
+}
+
+.pair .figure { margin: 0; }
+
+/* ---------- figure 1: a column per route ---------- */
+
+.bars.many { height: 250px; gap: 2px; padding-bottom: 16px; }
+.bars.many::before { bottom: 16px; }
+.bars.many .bar-col i { max-width: none; }
+
+/* A route none of whose trips appeared has no column to draw, so it gets a red tick under the line. */
+.bar-col.silent::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -10px;
+    height: 6px;
+    background: var(--accent);
+}
+
+.bars .axis {
+    position: absolute;
+    left: 2px;
+    top: calc(24px + (100% - 40px) * (1 - var(--at)));
+    transform: translateY(-115%);
+    font: 500 10px/1 var(--mono);
+    color: var(--ink-3);
+    pointer-events: none;
+}
+
+/* With this many columns a note centred on its column would run off the sheet on either side. */
+.bar-col.tip-left[data-tip]::after { left: 0; transform: none; }
+.bar-col.tip-right[data-tip]::after { left: auto; right: 0; transform: none; }
+
+/* ---------- figure 2: a row per part of the day ---------- */
+
+.rows .row {
+    display: grid;
+    grid-template-columns: 138px 1fr 46px;
+    align-items: center;
+    column-gap: 14px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--rule);
+    font-size: 14px;
+}
+
+.rows .row:first-child { padding-top: 0; }
+.rows .row:last-child { padding-bottom: 0; border-bottom: 0; }
+.rows .split { height: 18px; }
+.rows .num { font: 600 14px/1 var(--mono); text-align: right; }
+
+/* The part of the day the claim is about, underlined the way the title is. */
+.rows .row.marked .row-name { font-weight: 700; color: var(--ink); }
+.rows .row.marked .row-name::after {
+    content: "";
+    display: block;
+    width: 30px;
+    height: 3px;
+    margin-top: 4px;
+    background: var(--accent);
+}
+
+/* ---------- the directions to look at first ---------- */
+
+.worst-head,
+.worst-row {
+    display: grid;
+    grid-template-columns: 54px minmax(130px, 1.15fr) minmax(150px, 1.7fr) 70px 60px minmax(180px, 1.3fr);
+    column-gap: 18px;
+    align-items: center;
+}
+
+.worst-head {
+    padding: 0 0 8px;
+    border-bottom: 1.5px solid var(--ink);
+    font: 500 9.5px/1.4 var(--mono);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+}
+
+.worst-row { padding: 13px 0 11px; border-bottom: 1px solid var(--rule); }
+.worst .num { text-align: right; }
+.worst-row .num { font: 600 14px/1 var(--mono); }
+.worst-row .hours { font-weight: 500; color: var(--ink-3); }
+.worst-row a.badge { text-decoration: none; justify-self: start; transition: background-color 0.15s; }
+.worst-row a.badge:hover { background: var(--accent); color: var(--paper); }
+
+.worst-name { display: flex; align-items: baseline; gap: 9px; min-width: 0; font-size: 14.5px; }
+.worst-name span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.worst-name em {
+    flex-shrink: 0;
+    padding: 2px 5px 1px;
+    border: 1px solid var(--ink-3);
+    font: 500 9px/1.2 var(--mono);
+    font-style: normal;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--ink-2);
+}
+
+.worst-where .strip { height: 16px; }
+.worst-where .strip-ends { margin-top: 4px; font-size: 9px; color: var(--ink-3); }
+.worst-where .strip-ends span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.worst-words { display: none; }
+
+.figure.along { max-width: 620px; }
+
+@media (max-width: 900px) {
+    .pair { grid-template-columns: 1fr; }
+    .worst-head { display: none; }
+    .worst-row { grid-template-columns: 50px minmax(0, 1fr) auto; row-gap: 9px; }
+    .worst-row > :nth-child(3) { grid-column: 1 / -1; grid-row: 2; }
+    .worst-row > .num:not(.hours) { display: none; }
+    .worst-row > .hours { grid-column: 3; grid-row: 1; }
+    .worst-words { display: block; grid-column: 1 / -1; grid-row: 3; font: 500 12px/1.3 var(--mono); color: var(--ink-2); }
+    .worst-where { grid-column: 1 / -1; grid-row: 4; }
+}
+
+@media (max-width: 820px) {
+    .claim { font-size: 20px; }
+    .also { font-size: 15.5px; }
+    .notes { grid-template-columns: 1fr; }
+    .bars.many { gap: 1px; height: 210px; }
+    .bars.many .bar-col[data-tip]::after { max-width: 150px; }
+    .rows .row { grid-template-columns: 104px 1fr 40px; column-gap: 10px; font-size: 13px; }
+}
+
+/* ================================================================ on paper */
+
+/*
+ * The two reports are meant to be handed to someone. Printed, the title block stops following
+ * the page, the links that go nowhere on paper are dropped, and the colours that carry the
+ * figures are kept even where a browser would leave backgrounds out.
+ */
+@media print {
+    html.scrolls { background: #fff; }
+    html.scrolls *, html.scrolls *::before, html.scrolls *::after {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+        animation: none !important;
+    }
+    html.scrolls .titleblock { position: static; }
+    html.scrolls .tb-nav, .tableview, .controls { display: none; }
+    .report { max-width: none; padding: 24px 0 0; }
+    .plank { margin-top: 40px; }
+    .plank h2, .claim, .also { break-after: avoid; }
+    .figure, .notes > div, .worst-row, .ledger-row, .findings li, .limits li { break-inside: avoid; }
+    .figure { box-shadow: none; }
+    .report a { text-decoration: none; color: inherit; }
+}
+
+/* Eighty columns rising one after another would take three seconds; these go up as a wave. */
+.bars.many .bar-col i { animation-delay: calc(0.7s + var(--n, 0) * 0.012s); }
