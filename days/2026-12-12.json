@@ -1,0 +1,64 @@
+{
+  "v": 1,
+  "method": 3,
+  "date": "2026-12-12",
+  "minutesPerCopy": 2,
+  "hours": [
+    "2026-12-12T05",
+    "2026-12-12T06",
+    "2026-12-12T07",
+    "2026-12-12T08"
+  ],
+  "tripHours": [
+    "2026-12-12T05",
+    "2026-12-12T06",
+    "2026-12-12T07"
+  ],
+  "skipped": {
+    "repeats": 0,
+    "stale": 0,
+    "unreadable": 0,
+    "missed": 0
+  },
+  "network": {
+    "copies": 120,
+    "reporting": 3864,
+    "onTrip": 0,
+    "scheduled": 0,
+    "matched": 0,
+    "directions": 0,
+    "measured": 0,
+    "even": 0,
+    "problems": 0,
+    "running": 0,
+    "setAside": 0,
+    "tripsDue": 0,
+    "tripsSeen": 0
+  },
+  "periods": {
+    "night": {
+      "copies": 120,
+      "reporting": 3864,
+      "onTrip": 0,
+      "scheduled": 0,
+      "matched": 0,
+      "directions": 0,
+      "measured": 0,
+      "even": 0,
+      "problems": 0,
+      "running": 0,
+      "setAside": 0,
+      "tripsDue": 0,
+      "tripsSeen": 0
+    }
+  },
+  "groups": {
+
+  },
+  "seenTrips": {
+    "2026-12-12T05": [],
+    "2026-12-12T06": [],
+    "2026-12-12T07": [],
+    "2026-12-12T08": []
+  }
+}
