@@ -64,6 +64,29 @@ export function encodeFeed(headerSeconds, vehicles) {
     return new Uint8Array(out);
 }
 
+/**
+ * Builds a TripUpdates feed: each trip with a dozen stop predictions, as MARTA sends them.
+ *
+ * @param {number} headerSeconds feed timestamp, Unix seconds
+ * @param {Array<{tripId: string, date?: string, cancelled?: boolean}>} trips
+ */
+export function encodeTripUpdates(headerSeconds, trips) {
+    const out = [...pb.messageField(1, [...pb.stringField(1, '2.0'), ...pb.varintField(3, headerSeconds)])];
+    for (const { tripId, date, cancelled } of trips) {
+        const trip = [...pb.stringField(1, tripId), ...pb.stringField(2, '08:00:00')];
+        if (date) trip.push(...pb.stringField(3, date));
+        if (cancelled) trip.push(...pb.varintField(4, 3));
+        trip.push(...pb.stringField(5, '9001'));
+        const update = [...pb.messageField(1, trip)];
+        for (let stop = 1; stop <= 12; stop++) {
+            update.push(...pb.messageField(2, [...pb.varintField(1, stop), ...pb.stringField(4, 'stop-' + stop),
+                ...pb.messageField(2, pb.varintField(2, headerSeconds + stop * 60))]));
+        }
+        out.push(...pb.messageField(2, [...pb.stringField(1, tripId), ...pb.messageField(3, update)]));
+    }
+    return new Uint8Array(out);
+}
+
 // ---------------------------------------------------------------- an invented timetable
 
 export const BASE_LAT = 33.75;

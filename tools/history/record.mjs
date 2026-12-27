@@ -16,6 +16,10 @@
  *   matched    of those, the ones that had a bus reporting at that very moment
  *   tripsDue   scheduled trips whose whole run fell inside the hours recorded
  *   tripsSeen  of those, the ones a bus reported at any point (see settleTrips)
+ *   checked    of the trips due, the ones MARTA's list of cancelled trips was being kept for
+ *   checkedSeen    of those, the ones a bus reported
+ *   cancelled      of those, the ones MARTA listed as cancelled and no bus reported
+ *   cancelledSeen  of those, the ones listed as cancelled that a bus reported all the same
  *
  * A copy is two minutes, so "bunched 90 times" reads as "bunched for about three hours". Shares
  * of the verdicts are always of MEASURED copies: a route that could not be judged was not "fine".
@@ -27,6 +31,11 @@
  * late is, for ten minutes, reporting a trip the timetable says is over while the trip it should
  * have begun has nobody on it: moment by moment that bus is missing twice, and in the first day
  * recorded that alone took nine points off the figure.
+ *
+ * A trip that was never seen may have been cancelled, and MARTA says which are, in another feed.
+ * The relay has kept that list since late December 2026; `checked` is there because trips from
+ * before it cannot be asked about. checked - checkedSeen - cancelled is what is left: trips MARTA
+ * did not call off and no bus was seen on. A bus seen wins over the list, because a bus was there.
  *
  * Three more things are kept per direction, for the analyses on the record page:
  *
@@ -42,7 +51,7 @@
  *
  * No clock, no network, no files: copies in, plain objects out, so it runs under `node --test`.
  */
-import { decodeVehiclePositions } from '../../site/core/protobuf.js';
+import { decodeVehiclePositions, decodeCancelledTrips } from '../../site/core/protobuf.js';
 import { agencyClock } from '../../site/core/timetable.js';
 import { HeadwayEngine, FRESH_MS } from '../../site/core/engine.js';
 
@@ -68,7 +77,7 @@ export const PERIODS = [
 
 /** Order of the numbers in a group's per-period array, and of the fields beside it. */
 export const COUNTS = ['seen', 'measured', 'together', 'bunched', 'even', 'spread', 'longGap', 'scheduled', 'matched',
-    'tripsDue', 'tripsSeen'];
+    'tripsDue', 'tripsSeen', 'checked', 'checkedSeen', 'cancelled', 'cancelledSeen'];
 
 /**
  * Which way of counting made a day's file. It goes up whenever the same copies would give
@@ -93,6 +102,12 @@ const HOUR_MS = 3_600_000;
  */
 export const WATCHED_COPIES = 10;
 
+/**
+ * An hour's cancellations count as known when at least this many of its six lists could be used.
+ * A trip stays on the list for hours before it was due to leave, so half of them is plenty.
+ */
+export const WATCHED_LISTS = 3;
+
 /** How many stretches a route is cut into for "where does the bunching happen". */
 export const WHERE_BINS = 10;
 
@@ -102,7 +117,8 @@ const FIELD_OF = {
 };
 
 const NETWORK = ['copies', 'reporting', 'onTrip', 'scheduled', 'matched',
-    'directions', 'measured', 'even', 'problems', 'running', 'setAside', 'tripsDue', 'tripsSeen'];
+    'directions', 'measured', 'even', 'problems', 'running', 'setAside', 'tripsDue', 'tripsSeen',
+    'checked', 'checkedSeen', 'cancelled', 'cancelledSeen'];
 
 export function periodOf(secondsOfDay) {
     const hour = Math.floor(secondsOfDay / 3600);
@@ -233,9 +249,11 @@ export class Recorder {
      *
      * @param {string} hour "2026-11-29T15", UTC
      * @param {Array<{atSeconds: number, bytes: Uint8Array}>} copies oldest first
+     * @param {Array<{atSeconds: number, bytes: Uint8Array}>} [lists] the lists of cancelled trips
+     *        kept in that hour, if any were
      * @returns {boolean} false if that hour was already in the record and nothing was done
      */
-    addHour(hour, copies) {
+    addHour(hour, copies, lists = []) {
         const day = this.dayOf(hour);
         // A day counted an older way is never added to: its numbers would stop meaning anything.
         if ((day.method || 1) !== METHOD || day.hours.includes(hour)) return false;
@@ -251,6 +269,8 @@ export class Recorder {
         if ((day.network.copies || 0) - before >= WATCHED_COPIES) {
             (day.seenTrips || (day.seenTrips = {}))[hour] = packIds(seen);
         }
+        const cancelled = readLists(lists);
+        if (cancelled) (day.cancelledTrips || (day.cancelledTrips = {}))[hour] = cancelled;
         this.touched.add(day.date);
 
         // The trips that were due to finish in the hour before can be counted now: a bus running
@@ -270,6 +290,10 @@ export class Recorder {
      *
      * Trip ids repeat every day the service runs, which is why sightings are filed by hour and
      * not kept as one list: Monday's sighting of a trip must not vouch for Tuesday's.
+     *
+     * Whether it was cancelled is asked of the lists kept over the same hours, and only when they
+     * were kept both in the hour the trip was due to start and in the hour before. MARTA takes a
+     * trip off the list once it was due to leave, so a list from later says nothing about it.
      */
     settleTrips(hour) {
         const day = this.dayIfAny(hour);
@@ -290,6 +314,17 @@ export class Recorder {
                 sightings.set(key, watched ? unpackIds(watched) : null);
             }
             return sightings.get(key);
+        };
+
+        const lists = new Map();           // UTC hour -> date -> Set of trip ids, or null if not kept
+        const listIn = key => {
+            if (!lists.has(key)) {
+                const from = this.dayIfAny(key);
+                const kept = from && (from.method || 1) === METHOD && from.cancelledTrips && from.cancelledTrips[key];
+                lists.set(key, kept
+                    ? new Map(Object.entries(kept).map(([date, packed]) => [date, unpackIds(packed)])) : null);
+            }
+            return lists.get(key);
         };
 
         // Today's service, and yesterday's for the trips the timetable writes past midnight.
@@ -335,6 +370,26 @@ export class Recorder {
                     this.bump(group, period, 'tripsSeen');
                     day.network.tripsSeen = (day.network.tripsSeen || 0) + 1;
                     inPeriod.tripsSeen = (inPeriod.tripsSeen || 0) + 1;
+                }
+
+                // ---- and was it cancelled
+                if (!listIn(hourKey(firstHourMs)) || !listIn(hourKey(firstHourMs - HOUR_MS))) continue;
+                // The feed dates a trip that leaves after midnight by the calendar, and the
+                // timetable by the day before. The hours looked in keep other days' trips out.
+                const startDate = agencyClock(startMs).dateKey;
+                let listed = false;
+                for (let at = firstHourMs - HOUR_MS; !listed && at <= afterMs; at += HOUR_MS) {
+                    const byDate = listIn(hourKey(at));
+                    listed = Boolean(byDate) && [startDate, dateKey, ''].some(date =>
+                        byDate.has(date) && byDate.get(date).has(ids[i]));
+                }
+                const outcomes = ['checked'];
+                if (seen) outcomes.push('checkedSeen');
+                if (listed) outcomes.push(seen ? 'cancelledSeen' : 'cancelled');
+                for (const name of outcomes) {
+                    this.bump(group, period, name);
+                    day.network[name] = (day.network[name] || 0) + 1;
+                    inPeriod[name] = (inPeriod[name] || 0) + 1;
                 }
             }
         }
@@ -440,6 +495,35 @@ const hourKey = epochMs => new Date(epochMs).toISOString().slice(0, 13);
 const hourBefore = hour => hourKey(Date.parse(hour + ':00:00Z') - HOUR_MS);
 
 /**
+ * One hour's lists of cancelled trips as they are written into a day's file: every trip that was
+ * on any of them, by the date the feed gave it. Null when fewer than WATCHED_LISTS could be used.
+ *
+ * @returns {Object<string, Array<number|string>>|null} "YYYYMMDD" -> see packIds
+ */
+function readLists(lists) {
+    const byDate = new Map();
+    let usable = 0;
+    for (const { atSeconds, bytes } of lists || []) {
+        let list;
+        try {
+            list = decodeCancelledTrips(bytes);
+        } catch {
+            continue;
+        }
+        // MARTA's feed standing still, as with the copies. A feed that speaks of no trip at all
+        // is not a day without cancellations: it is a feed with nothing in it.
+        if (!list.trips || Math.abs(list.timestampMs - atSeconds * 1000) > MAX_FEED_LAG_MS) continue;
+        usable++;
+        for (const { tripId, startDate } of list.cancelled) {
+            if (!byDate.has(startDate)) byDate.set(startDate, new Set());
+            byDate.get(startDate).add(tripId);
+        }
+    }
+    if (usable < WATCHED_LISTS) return null;
+    return Object.fromEntries([...byDate].sort(([a], [b]) => a < b ? -1 : 1).map(([date, ids]) => [date, packIds(ids)]));
+}
+
+/**
  * The instant a service day's times are counted from: twelve hours before noon in Atlanta.
  *
  * That is midnight on every day but two. GTFS defines it this way so that "25:10:00" and
@@ -497,9 +581,12 @@ export function serialiseDay(day) {
     const head = { ...day };
     delete head.groups;
     delete head.seenTrips;
+    delete head.cancelledTrips;
     const lines = groups.map(key => '    ' + JSON.stringify(key) + ': ' + JSON.stringify(day.groups[key]));
-    const trips = Object.keys(day.seenTrips || {}).sort()
-        .map(hour => '    ' + JSON.stringify(hour) + ': ' + JSON.stringify(day.seenTrips[hour]));
+    const byHour = (name, hours) => '  "' + name + '": {\n' + Object.keys(hours || {}).sort()
+        .map(hour => '    ' + JSON.stringify(hour) + ': ' + JSON.stringify(hours[hour])).join(',\n') + '\n  }';
     return JSON.stringify(head, null, 2).replace(/\n}$/, ',\n  "groups": {\n' + lines.join(',\n') + '\n  },\n'
-        + '  "seenTrips": {\n' + trips.join(',\n') + '\n  }\n}\n');
+        + byHour('seenTrips', day.seenTrips)
+        // Left out of a day from before the list was kept, whose file then does not change.
+        + (day.cancelledTrips ? ',\n' + byHour('cancelledTrips', day.cancelledTrips) : '') + '\n}\n');
 }

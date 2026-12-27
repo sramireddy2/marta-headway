@@ -26,6 +26,7 @@ and the few things in it most worth acting on are set out at
 | `data/days/YYYY-MM-DD.json` | One day in full | Rebuilt daily; a day is complete by the next morning |
 | `data/timetable.json`, `data/shapes.json` | MARTA's bus timetable and route paths, reduced for the browser | Rebuilt daily |
 | relay `/archive/YYYY-MM-DDTHH` | Every raw copy of MARTA's vehicle feed taken in that hour (UTC) | Kept for 21 days |
+| relay `/archive/trips/YYYY-MM-DDTHH` | The lists of trips MARTA said were cancelled, taken every ten minutes in that hour (UTC) | Kept for 21 days, from late December 2026 |
 | relay `/vehiclepositions.pb` | MARTA's live vehicle feed, passed through | At most 15 seconds old |
 
 There is no address that returns "the gaps right now" as JSON. The live calculation runs in each
@@ -55,6 +56,10 @@ For each route and direction:
 | `matched` | Of those, the ones that had a bus reporting at that very moment |
 | `tripsDue` | Scheduled trips whose whole run fell inside the hours recorded. A count of trips, not of copies |
 | `tripsSeen` | Of those, the trips a bus reported at any point |
+| `checked` | Of the trips due, the ones MARTA's list of cancelled trips was being kept for |
+| `checkedSeen` | Of those, the trips a bus reported |
+| `cancelled` | Of those, the trips MARTA listed as cancelled and no bus reported |
+| `cancelledSeen` | Of those, the trips listed as cancelled that a bus reported all the same. Also in `checkedSeen` |
 
 `together + bunched + even + spread + longGap = measured`. Shares should be taken **of
 `measured`**, not of `seen`: a direction that could not be judged was not "fine".
@@ -67,13 +72,34 @@ its start to the hour after its finish. So a trip that ran through a hole in the
 counted neither for nor against the feed. A direction with trips scheduled and no bus
 reporting at all is in the record, with `seen` of 0 and `tripsSeen` of 0.
 
-Use that and not `matched / scheduled`. A bus running ten minutes late spends ten minutes
+### Cancelled trips
+
+MARTA's trip updates feed marks the trips it has cancelled. The relay began keeping that list, every
+ten minutes, in late December 2026, and trips from before it have `checked` of 0. Always divide by
+`checked` and never by `tripsDue`:
+
+- `checkedSeen / checked` appeared in the vehicle feed;
+- `cancelled / checked` were listed as cancelled and did not;
+- the rest, `checked - checkedSeen - cancelled`, were not listed and did not. They may have run
+  without reporting or not run at all.
+
+A cancelled trip stays on MARTA's list until it was due to leave, and is then taken off. So a trip
+is checked when at least three of an hour's six lists could be used both in the hour it was due to
+start and in the hour before. A cancellation made after a trip was due to leave is not on any list
+and leaves the trip among the rest. `cancelledTrips` in a day file holds the ids by hour and then
+by the date the feed gave them, written as `seenTrips` is; a trip that leaves after midnight carries
+the calendar date.
+
+### Trips seen against trips under way
+
+Use `tripsSeen / tripsDue` and not `matched / scheduled`. A bus running ten minutes late spends ten minutes
 reporting a trip the timetable says is over, while the trip it should have begun has no bus:
 moment by moment it is missing twice. Over the first day recorded that put `matched / scheduled`
 at 45% where 54% of trips had in fact appeared.
 
 Where a file gives these as an array, the order is the `counts` field of `history.json`:
-`seen, measured, together, bunched, even, spread, longGap, scheduled, matched, tripsDue, tripsSeen`.
+`seen, measured, together, bunched, even, spread, longGap, scheduled, matched, tripsDue, tripsSeen,
+checked, checkedSeen, cancelled, cancelledSeen`. Counts are only ever added at the end.
 
 ### Which buses are measured
 
@@ -99,12 +125,12 @@ Each direction also carries, in the day files and (summed over 28 days) in `hist
 | `frequent` | True when that average is 15 minutes or less |
 | `where` / `where28` | Ten counts: which tenth of the route the closest pair was on, each time the verdict was `together` or `bunched`. The first is nearest the first stop |
 | `wait` / `wait28` | Two sums over the gaps between consecutive buses, in seconds: the gaps, and their squares. The average wait of a rider arriving at random is the second divided by twice the first. Treat it with care: buses that do not report make the gaps too long |
-| `periods28` | The eleven counts for each part of the day |
-| `dayTypes28` | The eleven counts for `weekday`, `saturday` and `sunday` |
-| `weeks` | The eleven counts for each week listed in the top-level `weeks` (each named by its Monday), up to eight |
+| `periods28` | The counts above for each part of the day |
+| `dayTypes28` | The counts above for `weekday`, `saturday` and `sunday` |
+| `weeks` | The counts above for each week listed in the top-level `weeks` (each named by its Monday), up to eight |
 
 `history.json` also has a `network` section: `when` (part of the day, then kind of day, then the
-eleven counts), `tiers` (`frequent` and `other`) and `weeks`. Beside the top-level `weeks`,
+counts), `tiers` (`frequent` and `other`) and `weeks`. Beside the top-level `weeks`,
 `weekDays` says how many days of each week are in the record.
 
 ### The way of counting has a version
@@ -139,10 +165,12 @@ For the network as a whole, per day:
 | `directions` | Route directions with a bus reporting, summed |
 | `measured`, `even`, `problems` | Verdicts given, verdicts of "even", and all the rest |
 | `tripsDue`, `tripsSeen` | Scheduled trips the record covered, and how many of them a bus ever reported |
+| `checked`, `checkedSeen`, `cancelled`, `cancelledSeen` | What became of the trips that could be checked against MARTA's cancellations (see above) |
 
 `tripsSeen / tripsDue` is the share of scheduled trips that appeared in the feed. Read every
 "long gap" against it: a bus missing from the feed and a bus missing from the road look the same,
-and so do a bus that ran without reporting and a trip that did not run.
+and so do a bus that ran without reporting and a trip that did not run, unless MARTA listed it as
+cancelled.
 
 Parts of the day are in Atlanta time: `night` 00:00 to 06:00, `am` 06:00 to 09:00, `midday`
 09:00 to 15:00, `pm` 15:00 to 19:00, `evening` 19:00 to 24:00.
@@ -215,7 +243,8 @@ bytes, and every request counts against a free allowance shared with the map.
 - **Check `method`.** Days counted different ways are not comparable; see above.
 - **You can recount it.** `node tools/history/build.mjs --out somewhere` rebuilds every day the
   relay still has copies for, and gives the published day files byte for byte whether it does so
-  in one run or in many.
+  in one run or in many. (Days counted before late December 2026 were written without the four
+  counts of cancelled trips; recounted, they have them, as noughts.)
 - **Infrequent routes are rarely measured.** A verdict needs two buses out in the same direction
   and at least two scheduled trips within 45 minutes.
 - **Gaps are distances.** They are compared with the distance the timetable implies. Minutes

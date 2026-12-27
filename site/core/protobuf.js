@@ -1,5 +1,5 @@
 /*
- * A GTFS-Realtime VehiclePositions decoder, by hand.
+ * A GTFS-Realtime decoder, by hand: vehicle positions, and which trips are cancelled.
  *
  * The server-side poller uses Google's generated Java bindings. The browser equivalent is a
  * protobuf runtime plus a generated schema - a few hundred kilobytes to read one message type out
@@ -11,9 +11,11 @@
  *
  *   FeedMessage      1 header            2 entity (repeated)
  *   FeedHeader       3 timestamp
- *   FeedEntity       1 id                4 vehicle
+ *   FeedEntity       1 id                3 trip_update         4 vehicle
+ *   TripUpdate       1 trip
  *   VehiclePosition  1 trip   2 position 5 timestamp   8 vehicle
- *   TripDescriptor   1 trip_id           5 route_id    6 direction_id
+ *   TripDescriptor   1 trip_id   2 start_time   3 start_date   4 schedule_relationship
+ *                    5 route_id  6 direction_id
  *   Position         1 latitude  2 longitude  3 bearing  5 speed     (all 32-bit floats)
  *   VehicleDescriptor 1 id
  */
@@ -229,4 +231,157 @@ export function decodeVehiclePositions(bytes) {
     }
 
     return { timestampMs: headerSeconds * 1000, vehicles };
+}
+
+// ------------------------------------------------------------------------ cancelled trips
+
+/** TripDescriptor.schedule_relationship for a trip that will not run. */
+const CANCELED = 3;
+
+/** The bytes of the trip a feed entity's trip_update is about, or null. */
+function tripBytesOf(entity) {
+    while (entity.more()) {
+        const [field, wire] = entity.tag();
+        if (field !== 3 || wire !== LENGTH_DELIMITED) { entity.skip(wire); continue; }
+        const update = entity.message();
+        while (update.more()) {
+            const [inner, innerWire] = update.tag();
+            // The trip comes first and the predictions for every stop after it, so stopping here
+            // steps over nearly all of the feed without reading it.
+            if (inner === 1 && innerWire === LENGTH_DELIMITED) {
+                const trip = update.message();
+                return trip.bytes.subarray(trip.pos, trip.end);
+            }
+            update.skip(innerWire);
+        }
+    }
+    return null;
+}
+
+/**
+ * A TripUpdates feed with everything taken out but its header and each entity's trip: which trip,
+ * which day, and whether it is cancelled.
+ *
+ * MARTA's feed is about 770 KB, nearly all of it arrival predictions; this is about 20 KB. The
+ * relay keeps one of these every ten minutes, where the whole feed would not fit in its free
+ * storage. The parts kept are MARTA's bytes, copied and not rewritten.
+ *
+ * Written as one pass over the bytes, without the Reader above. This runs on a free Worker, which
+ * is allowed 10 ms of processor time and starts cold each time; a Reader for every trip took most
+ * of that.
+ *
+ * @param {Uint8Array} bytes the raw response body
+ * @returns {Uint8Array} still a FeedMessage, readable by decodeCancelledTrips
+ * @throws if it is not a feed, so that an error page is never filed as "nothing cancelled"
+ */
+export function trimTripUpdates(bytes) {
+    const size = bytes.length;
+    const out = new Uint8Array(size);
+    let at = 0;             // where the next byte goes in `out`
+    let pos = 0;            // where the next byte comes from in `bytes`
+    let headers = 0;
+
+    const varint = () => {
+        let result = 0;
+        let scale = 1;
+        for (let i = 0; i < 10 && pos < size; i++) {
+            const byte = bytes[pos++];
+            result += (byte & 0x7f) * scale;
+            if (byte < 128) return result;
+            scale *= 128;
+        }
+        throw new Error('truncated varint');
+    };
+    /** Reads one field's key. Leaves `pos` at its contents and `next` just past them. */
+    let next = 0;
+    const field = end => {
+        const key = varint();
+        const wire = key % 8;
+        if (wire === LENGTH_DELIMITED) { const length = varint(); next = pos + length; }
+        else if (wire === VARINT) { varint(); next = pos; }
+        else if (wire === FIXED64) next = pos + 8;
+        else if (wire === FIXED32) next = pos + 4;
+        else throw new Error('unsupported wire type ' + wire);
+        if (next > end) throw new Error('field runs past its message');
+        return wire === LENGTH_DELIMITED ? (key - wire) / 8 : 0;      // 0: a kind not looked for here
+    };
+    const sizeOf = length => length < 128 ? 1 : length < 16384 ? 2 : length < 2097152 ? 3 : 4;
+    const open = (number, length) => {
+        out[at++] = number * 8 + LENGTH_DELIMITED;
+        for (; length >= 128; length = Math.floor(length / 128)) out[at++] = (length % 128) | 0x80;
+        out[at++] = length;
+    };
+    const copy = (from, to) => { while (from < to) out[at++] = bytes[from++]; };
+
+    while (pos < size) {
+        const outer = field(size);
+        const entityEnd = next;
+        if (outer === 1) {
+            headers++;
+            open(1, entityEnd - pos);
+            copy(pos, entityEnd);
+        } else if (outer === 2) {
+            // Into the entity's trip_update, and into that as far as its trip. The predictions
+            // for every stop come after the trip, so nearly all of the feed is stepped over.
+            let found = false;
+            while (!found && pos < entityEnd) {
+                const isUpdate = field(entityEnd) === 3;
+                const updateEnd = next;
+                while (isUpdate && !found && pos < updateEnd) {
+                    found = field(updateEnd) === 1;
+                    if (found) {
+                        const length = next - pos;
+                        const update = 1 + sizeOf(length) + length;
+                        open(2, 1 + sizeOf(update) + update);
+                        open(3, update);
+                        open(1, length);
+                        copy(pos, next);
+                    }
+                    pos = next;
+                }
+                pos = updateEnd;
+            }
+        }
+        pos = entityEnd;
+    }
+    if (!headers) throw new Error('not a GTFS-realtime feed: it has no header');
+    return out.slice(0, at);
+}
+
+/**
+ * The trips a TripUpdates feed says are cancelled. Reads the whole feed or a trimmed one.
+ *
+ * `startDate` is the date the feed gives, as "YYYYMMDD". For a trip that leaves after midnight
+ * MARTA gives the calendar date, where the timetable files the trip under the day before.
+ *
+ * @param {Uint8Array} bytes
+ * @returns {{timestampMs: number, trips: number, cancelled: Array<{tripId: string, startDate: string}>}}
+ *          trips is how many trips the feed spoke of at all
+ */
+export function decodeCancelledTrips(bytes) {
+    const reader = new Reader(bytes);
+    let headerSeconds = 0;
+    let trips = 0;
+    const cancelled = [];
+    while (reader.more()) {
+        const [field, wire] = reader.tag();
+        if (field === 1 && wire === LENGTH_DELIMITED) { headerSeconds = readHeader(reader.message()); continue; }
+        if (field !== 2 || wire !== LENGTH_DELIMITED) { reader.skip(wire); continue; }
+        const found = tripBytesOf(reader.message());
+        if (!found) continue;
+        trips++;
+        const trip = new Reader(found);
+        let tripId = '';
+        let startDate = '';
+        let relationship = 0;
+        while (trip.more()) {
+            const [inner, innerWire] = trip.tag();
+            if (inner === 1 && innerWire === LENGTH_DELIMITED) tripId = trip.string();
+            else if (inner === 3 && innerWire === LENGTH_DELIMITED) startDate = trip.string();
+            else if (inner === 4 && innerWire === VARINT) relationship = trip.varint();
+            else trip.skip(innerWire);
+        }
+        if (relationship === CANCELED && tripId) cancelled.push({ tripId, startDate });
+    }
+    return { timestampMs: headerSeconds * 1000, trips, cancelled };
 }

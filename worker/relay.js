@@ -14,7 +14,8 @@
  *
  * And one for the record (see "the archive" below): every two minutes it keeps a copy of the
  * vehicle feed, exactly as MARTA sent it, so that what the buses were doing last Tuesday can be
- * worked out later. That part is off unless a KV namespace is bound as HISTORY.
+ * worked out later. Every ten minutes it also keeps the list of trips MARTA says are cancelled.
+ * That part is off unless a KV namespace is bound as HISTORY.
  *
  * It stores nothing about who asked and sets no cookies. The one secret it may hold is a token
  * that lets it ask GitHub to bring the record up to date (see startRecordRun); the map and the
@@ -24,6 +25,7 @@
  */
 
 import { encodeBundle, decodeBundle } from './bundle.js';
+import { trimTripUpdates } from '../site/core/protobuf.js';
 
 const UPSTREAM = {
     '/vehiclepositions.pb': 'https://gtfs-rt.itsmarta.com/TMGTFSRealTimeWebService/vehicle/vehiclepositions.pb',
@@ -36,8 +38,25 @@ const FRESH_SECONDS = 15;
 /** If MARTA is failing, the last good copy is served for this long, marked as stale. */
 const STALE_SECONDS = 120;
 
-/** The feed the archive keeps. Positions are what the gap calculation needs; nothing else is. */
+/** The feed the archive keeps whole. Positions are what the gap calculation needs. */
 const ARCHIVED_PATH = '/vehiclepositions.pb';
+
+/**
+ * The feed that says which trips are cancelled. A bus missing from the vehicle feed and a trip
+ * MARTA called off look the same there; this is what tells them apart.
+ *
+ * Kept every ten minutes and not every two: a cancelled trip stays on the list until it was due
+ * to leave, so little is missed. And kept without its arrival predictions, which are 97% of it
+ * (see trimTripUpdates): about 20 KB a time, 144 a day, some 60 MB in three weeks.
+ *
+ * It has a schedule of its own, in wrangler.toml, halfway between the batches. A free Worker is
+ * allowed 10 ms of processor time a run, and stepping through a 770 KB feed takes a few of them:
+ * sharing the batch's run would put the copies at stake, and they matter more.
+ */
+const CANCELLATIONS_PATH = '/tripupdates.pb';
+const CANCELLATIONS_CRON = '5,15,25,35,45,55 * * * *';
+const CANCELLATIONS_EVERY_MS = 10 * 60_000;
+const CANCELLATIONS_FIRST_MINUTE = 5;
 
 /**
  * How long a raw copy is kept before Cloudflare deletes it.
@@ -54,7 +73,8 @@ const ARCHIVE_DAYS = 21;
  *
  * The free plan allows 1,000 writes to the archive a day. One write per copy was 720 of them,
  * which works but sets off Cloudflare's "you have used half your allowance" warning every
- * afternoon and leaves little room for anything else. Five copies to a write is 144. The copies
+ * afternoon and leaves little room for anything else. Five copies to a write is 144, and the
+ * lists of cancelled trips (below) make it 288. The copies
  * are exactly as often as before; only the filing changed. The cost is that if a ten-minute batch
  * is cut short, all five copies in it are lost, not one.
  *
@@ -151,9 +171,10 @@ export default {
         }
     },
 
-    /* Two schedules in wrangler.toml arrive here; which one fired is in event.cron. */
+    /* Three schedules in wrangler.toml arrive here; which one fired is in event.cron. */
     async scheduled(event, env, ctx) {
         if (event.cron === RECORD_CRON) return startRecordRun(env);
+        if (event.cron === CANCELLATIONS_CRON) return keepCancellations(event, env);
         return archiveBatch(event, env);
     }
 };
@@ -174,10 +195,8 @@ export default {
  */
 async function archiveBatch(event, env) {
     if (!env || !env.HISTORY) return;
-    const setting = (value, fallback) => value === undefined ? fallback : Number(value);
     const pause = setting(env.ARCHIVE_RETRY_MS, ARCHIVE_RETRY_MS);
     const every = setting(env.ARCHIVE_EVERY_MS, COPY_EVERY_MS);
-    const sleep = ms => ms > 0 ? new Promise(resolve => setTimeout(resolve, ms)) : null;
 
     // Named for when the batch was due, so the minutes in an hour are always 00, 02 ... 58.
     const due = event.scheduledTime || Date.now();
@@ -201,16 +220,7 @@ async function archiveBatch(event, env) {
     const copies = [];
     for (let i = 0; i < BATCH_COPIES && late + i * COPY_EVERY_MS < BATCH_COPIES * COPY_EVERY_MS; i++) {
         await sleep(began + i * every - Date.now());
-
-        let entry = null;
-        for (let attempt = 0; attempt < ARCHIVE_ATTEMPTS && !entry; attempt++) {
-            if (attempt) await sleep(pause);
-            try {
-                entry = await fetchUpstream(ARCHIVED_PATH, Date.now());
-            } catch {
-                // tried again, then filed as a miss
-            }
-        }
+        const entry = await fetchPatiently(ARCHIVED_PATH, pause);
         copies.push({
             // When it was taken, not when it was meant to be: a batch that began three minutes
             // late says so.
@@ -219,6 +229,49 @@ async function archiveBatch(event, env) {
         });
     }
     await env.HISTORY.put(batchKey(due), encodeBundle(copies), { expirationTtl: ARCHIVE_DAYS * 86400 });
+}
+
+const setting = (value, fallback) => value === undefined ? fallback : Number(value);
+
+const sleep = ms => ms > 0 ? new Promise(resolve => setTimeout(resolve, ms)) : null;
+
+/** Asks MARTA for one feed up to three times. Null if it never answers. */
+async function fetchPatiently(path, pause) {
+    for (let attempt = 0; attempt < ARCHIVE_ATTEMPTS; attempt++) {
+        if (attempt) await sleep(pause);
+        try {
+            return await fetchUpstream(path, Date.now());
+        } catch {
+            // tried again
+        }
+    }
+    return null;
+}
+
+/*
+ * Keeps the list of cancelled trips as it stands now.
+ *
+ * If MARTA does not answer, or answers with something that is not a feed, nothing is filed: an
+ * empty list would read as "nothing was cancelled". Whoever counts the hour sees that it holds
+ * fewer lists than six. A firing that comes a whole turn late is dropped, as a batch is.
+ */
+async function keepCancellations(event, env) {
+    if (!env || !env.HISTORY) return;
+    const now = Date.now();
+    const due = event.scheduledTime || now;
+    if (now - due >= CANCELLATIONS_EVERY_MS) return;
+
+    const entry = await fetchPatiently(CANCELLATIONS_PATH, setting(env.ARCHIVE_RETRY_MS, ARCHIVE_RETRY_MS));
+    if (!entry) return;
+    let bytes;
+    try {
+        bytes = trimTripUpdates(new Uint8Array(entry.body));
+    } catch (error) {
+        console.warn('The list of cancelled trips was not kept: ' + error.message);
+        return;
+    }
+    await env.HISTORY.put(listKey(due), encodeBundle([{ atSeconds: Math.floor(now / 1000), bytes }]),
+        { expirationTtl: ARCHIVE_DAYS * 86400 });
 }
 
 /*
@@ -289,9 +342,13 @@ function batchKey(epochMs) {
     return 'b/' + iso.slice(0, 13) + '/' + iso.slice(14, 16);
 }
 
+/** "t/2026-11-29T15/05" for the list of cancelled trips due to be taken at 15:05 UTC. */
+const listKey = epochMs => 't' + batchKey(epochMs).slice(1);
+
 /*
  *   GET /archive                 what is being kept, as JSON
  *   GET /archive/2026-11-29T15   every copy taken in that hour (UTC), in one response
+ *   GET /archive/trips/2026-11-29T15   the lists of cancelled trips kept in that hour
  *
  * An hour is the unit because that is what the workflow asks for: thirty copies in one request,
  * not thirty requests. The format is in bundle.js.
@@ -309,16 +366,18 @@ async function archive(pathname, env, ctx, cors) {
     if (pathname === '/archive' || pathname === '/archive/') {
         return new Response(JSON.stringify({
             feed: ARCHIVED_PATH, everyMinutes: COPY_EVERY_MS / 60_000, keptDays: ARCHIVE_DAYS,
-            hours: '/archive/YYYY-MM-DDTHH (UTC)'
+            hours: '/archive/YYYY-MM-DDTHH (UTC)',
+            cancelledTrips: '/archive/trips/YYYY-MM-DDTHH (UTC)', cancelledEveryMinutes: CANCELLATIONS_EVERY_MS / 60_000
         }) + '\n', { headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
     }
 
-    const match = /^\/archive\/(\d{4}-\d{2}-\d{2}T\d{2})$/.exec(pathname);
-    const hourStart = match ? Date.parse(match[1] + ':00:00Z') : NaN;
+    const match = /^\/archive\/(trips\/)?(\d{4}-\d{2}-\d{2}T\d{2})$/.exec(pathname);
+    const hourStart = match ? Date.parse(match[2] + ':00:00Z') : NaN;
     if (!match || Number.isNaN(hourStart)) {
         return new Response('Ask for an hour as /archive/YYYY-MM-DDTHH, in UTC.\n', { status: 404, headers: text });
     }
-    const hour = match[1];
+    const lists = Boolean(match[1]);
+    const hour = match[2];
 
     // Nothing is kept from before the retention period or from the future, so those are
     // answered without spending one of the day's limited listings of the archive.
@@ -329,32 +388,14 @@ async function archive(pathname, env, ctx, cors) {
 
     // Ten minutes' grace after the hour ends, while its last batch is still being written.
     const finished = now > hourStart + 70 * 60 * 1000;
-    const cacheKey = new Request('https://relay.headway.invalid/archive/' + hour);
+    const cacheKey = new Request('https://relay.headway.invalid/archive/' + (lists ? 'trips/' : '') + hour);
     if (finished) {
         const cached = await caches.default.match(cacheKey);
         if (cached) return withHeaders(cached, cors);
     }
 
-    // Batches of five, and - for hours from before batching - copies filed one to a key.
-    const [batches, singles] = await Promise.all([
-        env.HISTORY.list({ prefix: 'b/' + hour + '/' }),
-        env.HISTORY.list({ prefix: 'vp/' + hour + '/' })
-    ]);
-    if (!batches.keys.length && !singles.keys.length) {
-        return new Response('Nothing was recorded in that hour.\n', { status: 404, headers: text });
-    }
-
-    const copies = [];
-    for (const { name } of batches.keys) {
-        const body = await env.HISTORY.get(name, 'arrayBuffer');
-        if (body) copies.push(...decodeBundle(new Uint8Array(body)));
-    }
-    for (const { name } of singles.keys) {
-        const body = await env.HISTORY.get(name, 'arrayBuffer');
-        if (!body) continue;        // expired between the list and the read
-        const minute = Number(name.slice(name.lastIndexOf('/') + 1));
-        copies.push({ atSeconds: Math.floor(hourStart / 1000) + minute * 60, bytes: new Uint8Array(body) });
-    }
+    const copies = await (lists ? readLists(hourStart, env) : readCopies(hour, hourStart, env));
+    if (!copies) return new Response('Nothing was recorded in that hour.\n', { status: 404, headers: text });
     copies.sort((a, b) => a.atSeconds - b.atSeconds);
 
     // An empty entry is a copy that could not be taken because MARTA did not answer.
@@ -371,6 +412,43 @@ async function archive(pathname, env, ctx, cors) {
     });
     if (finished) ctx.waitUntil(caches.default.put(cacheKey, response.clone()));
     return withHeaders(response, cors);
+}
+
+/** The hour's copies of the vehicle feed, or null if there are none. */
+async function readCopies(hour, hourStart, env) {
+    // Batches of five, and - for hours from before batching - copies filed one to a key.
+    const [batches, singles] = await Promise.all([
+        env.HISTORY.list({ prefix: 'b/' + hour + '/' }),
+        env.HISTORY.list({ prefix: 'vp/' + hour + '/' })
+    ]);
+    if (!batches.keys.length && !singles.keys.length) return null;
+
+    const copies = [];
+    for (const { name } of batches.keys) {
+        const body = await env.HISTORY.get(name, 'arrayBuffer');
+        if (body) copies.push(...decodeBundle(new Uint8Array(body)));
+    }
+    for (const { name } of singles.keys) {
+        const body = await env.HISTORY.get(name, 'arrayBuffer');
+        if (!body) continue;        // expired between the list and the read
+        const minute = Number(name.slice(name.lastIndexOf('/') + 1));
+        copies.push({ atSeconds: Math.floor(hourStart / 1000) + minute * 60, bytes: new Uint8Array(body) });
+    }
+    return copies;
+}
+
+/**
+ * The hour's lists of cancelled trips, or null if there are none.
+ *
+ * There are only six keys they can be under, so they are read by name: a read is one of 100,000
+ * a day, and a listing one of 1,000.
+ */
+async function readLists(hourStart, env) {
+    const keys = Array.from({ length: 3_600_000 / CANCELLATIONS_EVERY_MS }, (_, i) =>
+        listKey(hourStart + CANCELLATIONS_FIRST_MINUTE * 60_000 + i * CANCELLATIONS_EVERY_MS));
+    const bodies = await Promise.all(keys.map(key => env.HISTORY.get(key, 'arrayBuffer')));
+    const found = bodies.filter(Boolean);
+    return found.length ? found.flatMap(body => decodeBundle(new Uint8Array(body))) : null;
 }
 
 function withHeaders(response, extra) {

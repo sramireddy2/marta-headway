@@ -1516,6 +1516,17 @@ html.scrolls .titleblock { position: sticky; top: 0; z-index: 20; }
     animation: grow 0.5s var(--ease) both;
 }
 
+/* What became of the trips. Not the five colours of spacing: these are not states a bus was in. */
+.fate-seen { --status: var(--ink); }
+.fate-cancelled { --status: var(--layover); }
+.split i.fate-unexplained,
+.swatch.fate-unexplained { background: repeating-linear-gradient(135deg, var(--ink-3) 0 1px, var(--paper-lift) 1px 5px); }
+.swatch { flex: none; width: 13px; height: 13px; border: 1px solid var(--ink); background: var(--status); }
+
+#cancel-split { margin-top: 18px; }
+#cancel-split .tier { padding-bottom: 6px; }
+#cancel-split .tier-nums span { display: inline-flex; align-items: center; gap: 7px; }
+
 .split.too-little {
     border: 1px solid var(--ink-3);
     background: repeating-linear-gradient(135deg, var(--ink-3) 0 1px, transparent 1px 5px);

@@ -4,8 +4,8 @@
  *   node tools/history/build.mjs --out history-data [--data site/data] [--relay URL]
  *                                [--from-dir DIR] [--max-hours N]
  *
- * Asks the relay for each hour of archived copies since the last run, replays them (record.mjs)
- * and adds the result to one small file per day:
+ * Asks the relay for each hour of archived copies since the last run, and the lists of cancelled
+ * trips kept beside them, replays them (record.mjs) and adds the result to one small file per day:
  *
  *   history-data/days/2026-11-29.json    the record for that day
  *   history-data/state.json              how far the record has got
@@ -20,7 +20,7 @@
  * part-way loses nothing. Older days are left exactly as they are and the rollup keeps them out
  * of the totals.
  *
- * --from-dir reads <DIR>/<hour>.bin instead of asking the relay, and --now pretends it is some
+ * --from-dir reads <DIR>/<hour>.bin and <DIR>/trips/<hour>.bin instead of asking the relay, and --now pretends it is some
  * other moment (an ISO time). Both are for trying it out locally and for the tests.
  */
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, unlinkSync } from 'node:fs';
@@ -81,24 +81,34 @@ async function relayBase(given) {
 }
 
 /** @returns {Promise<Uint8Array|null|undefined>} the hour, null if nothing was recorded, undefined if unreachable */
-async function fetchHour(base, hour, retryMs) {
+async function fetchHour(base, name, retryMs) {
     for (let attempt = 1; attempt <= 3; attempt++) {
         try {
-            const response = await fetch(base + '/archive/' + hour, { signal: AbortSignal.timeout(30_000) });
+            const response = await fetch(base + '/archive/' + name, { signal: AbortSignal.timeout(30_000) });
             if (response.status === 404) return null;
             if (response.ok) return new Uint8Array(await response.arrayBuffer());
-            console.warn(hour + ': the relay answered HTTP ' + response.status + ' (attempt ' + attempt + ')');
+            console.warn(name + ': the relay answered HTTP ' + response.status + ' (attempt ' + attempt + ')');
         } catch (error) {
-            console.warn(hour + ': ' + error.message + ' (attempt ' + attempt + ')');
+            console.warn(name + ': ' + error.message + ' (attempt ' + attempt + ')');
         }
         await new Promise(resolve => setTimeout(resolve, attempt * retryMs));
     }
     return undefined;
 }
 
-function readHourFile(dir, hour) {
-    const file = join(dir, hour + '.bin');
+function readHourFile(dir, name) {
+    const file = join(dir, name + '.bin');
     return existsSync(file) ? new Uint8Array(readFileSync(file)) : null;
+}
+
+/** The lists in a bundle. One that cannot be read costs the hour its cancellations, not its copies. */
+function listsIn(hour, bundle) {
+    try {
+        return bundle ? decodeBundle(bundle) : [];
+    } catch (error) {
+        console.warn(hour + ': the lists of cancelled trips could not be read: ' + error.message);
+        return [];
+    }
 }
 
 async function main() {
@@ -153,7 +163,7 @@ async function main() {
     const recorder = new Recorder(timetable, days);
     const base = opts.fromDir ? null : await relayBase(opts.relay);
     const hourBundle = hour => opts.fromDir ? readHourFile(opts.fromDir, hour) : fetchHour(base, hour, opts.retryMs);
-    const tally = { hours: 0, withCopies: 0, copies: 0, noTimetable: 0 };
+    const tally = { hours: 0, withCopies: 0, copies: 0, lists: 0, noTimetable: 0 };
 
     // Whether a bus is moving is judged against the copy before, and which pass of a street it
     // is on by where it has been since its trip began. So the engine is shown the whole of the
@@ -168,8 +178,8 @@ async function main() {
 
     for (; next <= lastSettled; next += HOUR_MS) {
         const hour = hourKey(next);
-        const bundle = await hourBundle(hour);
-        if (bundle === undefined) {
+        const [bundle, listBundle] = await Promise.all([hourBundle(hour), hourBundle('trips/' + hour)]);
+        if (bundle === undefined || listBundle === undefined) {
             console.warn('Stopping at ' + hour + ': the relay could not be reached. The next run picks up here.');
             break;
         }
@@ -193,9 +203,11 @@ async function main() {
             continue;
         }
         const copies = decodeBundle(bundle);
-        if (recorder.addHour(hour, copies)) {
+        const lists = listsIn(hour, listBundle);
+        if (recorder.addHour(hour, copies, lists)) {
             tally.withCopies++;
             tally.copies += copies.length;
+            tally.lists += lists.length;
         }
     }
 
@@ -210,7 +222,7 @@ async function main() {
     writeFileSync(stateFile, JSON.stringify(state, null, 2) + '\n');
 
     console.log('Looked at ' + tally.hours + ' hours; ' + tally.withCopies + ' had copies (' + tally.copies
-        + ' in all), ' + tally.noTimetable + ' fell outside the timetable. Record is complete through '
+        + ' in all) and ' + tally.lists + ' lists of cancelled trips, ' + tally.noTimetable + ' fell outside the timetable. Record is complete through '
         + (state.lastHour || 'nothing yet') + ' UTC; days written: '
         + ([...recorder.touched].sort().join(', ') || 'none') + '.');
 }

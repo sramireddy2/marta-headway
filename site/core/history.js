@@ -18,7 +18,8 @@
 
 /** Position of each count in the arrays history.json uses. */
 const SEEN = 0, MEASURED = 1, TOGETHER = 2, BUNCHED = 3, EVEN = 4, SPREAD = 5, LONG_GAP = 6,
-    SCHEDULED = 7, TRIPS_DUE = 9, TRIPS_SEEN = 10;
+    SCHEDULED = 7, TRIPS_DUE = 9, TRIPS_SEEN = 10,
+    CHECKED = 11, CHECKED_SEEN = 12, CANCELLED = 13, CANCELLED_SEEN = 14;
 
 const NONE = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
@@ -85,6 +86,24 @@ export function summarise(counts) {
         };
     }
     return out;
+}
+
+/**
+ * What became of the scheduled trips that MARTA's list of cancelled trips was kept for.
+ *
+ * Every one is exactly one of three things: `seen` (a bus reported it, whatever the list said),
+ * `cancelled` (on the list, and no bus), or `unexplained` (not on the list, and no bus). A record
+ * from before the list was kept has fewer counts, and gives nought for all of them.
+ */
+export function outcomes(counts) {
+    const checked = counts[CHECKED] || 0;
+    const seen = counts[CHECKED_SEEN] || 0;
+    const cancelled = counts[CANCELLED] || 0;
+    return {
+        checked, seen, cancelled,
+        unexplained: Math.max(0, checked - seen - cancelled),
+        cancelledSeen: counts[CANCELLED_SEEN] || 0
+    };
 }
 
 const byRouteNumber = (a, b) => a.route.group.localeCompare(b.route.group, 'en', { numeric: true });

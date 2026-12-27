@@ -10,16 +10,52 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { decodeVehiclePositions } from '../../site/core/protobuf.js';
+import { decodeVehiclePositions, decodeCancelledTrips, trimTripUpdates } from '../../site/core/protobuf.js';
 import { project, projectNear } from '../../site/core/geometry.js';
 import { decodeShapes, Timetable, agencyClock } from '../../site/core/timetable.js';
 import { computeGaps, compareToSchedule, statusFromRatio, isLayover, median } from '../../site/core/gaps.js';
 import { AlertTracker, isWorse, durationSeconds } from '../../site/core/episodes.js';
-import { encodeFeed, pb, tinyFeed, latAt, BASE_LON, edt } from './helpers.mjs';
+import { encodeFeed, encodeTripUpdates, pb, tinyFeed, latAt, BASE_LON, edt } from './helpers.mjs';
 
 const near = (actual, expected, tolerance, message) =>
     assert.ok(Math.abs(actual - expected) <= tolerance,
         (message || 'value') + ': expected ' + expected + ' +/- ' + tolerance + ', got ' + actual);
+
+describe('cancelled trips', () => {
+    const AT = 1_800_000_000;
+    const feed = encodeTripUpdates(AT, [
+        { tripId: '12164726', date: '20261226', cancelled: true },
+        { tripId: '12164727', date: '20261226' },
+        { tripId: '12190898', cancelled: true }
+    ]);
+    const cancelled = [{ tripId: '12164726', startDate: '20261226' }, { tripId: '12190898', startDate: '' }];
+
+    test('are read from the trip updates feed, with the day each is for', () => {
+        assert.deepEqual(decodeCancelledTrips(feed), { timestampMs: AT * 1000, trips: 3, cancelled });
+    });
+
+    test('are all still there once the feed is trimmed, and the predictions are not', () => {
+        const small = trimTripUpdates(feed);
+        assert.deepEqual(decodeCancelledTrips(small), { timestampMs: AT * 1000, trips: 3, cancelled });
+        assert.ok(small.length < feed.length / 5, small.length + ' of ' + feed.length + ' bytes');
+        assert.deepEqual(trimTripUpdates(small), small, 'trimming twice changes nothing');
+    });
+
+    test('fields nobody asked for, and a trip that is not first, are stepped over', () => {
+        const trip = [...pb.stringField(1, '7'), ...pb.varintField(4, 3), ...pb.floatField(9, 1.5)];
+        const odd = new Uint8Array([
+            ...pb.varintField(15, 300), ...pb.messageField(1, pb.varintField(3, AT)),
+            ...pb.messageField(2, [...pb.floatField(20, 2), ...pb.messageField(3, [...pb.varintField(4, 99), ...pb.messageField(1, trip)])]),
+            ...pb.messageField(2, pb.messageField(4, pb.stringField(1, 'a vehicle, not a trip update')))]);
+        assert.deepEqual(decodeCancelledTrips(trimTripUpdates(odd)).cancelled, [{ tripId: '7', startDate: '' }]);
+    });
+
+    test('half a download, a web page and an empty answer are refused, not read as "none"', () => {
+        assert.throws(() => trimTripUpdates(feed.subarray(0, feed.length - 40)));
+        assert.throws(() => trimTripUpdates(new TextEncoder().encode('<html><body>Service unavailable</body></html>')));
+        assert.throws(() => trimTripUpdates(new Uint8Array(0)), /no header/);
+    });
+});
 
 describe('protobuf decoder', () => {
     test('reads the recorded MARTA feed the Java tests use', () => {

@@ -12,7 +12,7 @@
 
 [![Publish site](https://github.com/sramireddy2/marta-headway/actions/workflows/site.yml/badge.svg)](https://github.com/sramireddy2/marta-headway/actions/workflows/site.yml)
 [![Record history](https://github.com/sramireddy2/marta-headway/actions/workflows/history.yml/badge.svg)](https://github.com/sramireddy2/marta-headway/actions/workflows/history.yml)
-![Tests](https://img.shields.io/badge/tests-213_Java_%2B_179_JavaScript-14233f?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-213_Java_%2B_196_JavaScript-14233f?style=flat-square)
 [![Data](https://img.shields.io/badge/data-open%2C_no_key-178f63?style=flat-square)](docs/API.md)
 [![License](https://img.shields.io/badge/license-MIT-d8381c?style=flat-square)](LICENSE)
 
@@ -87,7 +87,7 @@ Node 22. Java 21 is needed once, to build the timetable from MARTA's published f
 ```bash
 ./mvnw -q -pl headway-gtfs compile exec:java "-Dexec.skip=false" "-Dexec.mainClass=dev.headway.gtfs.SiteDataExporter"
 npm run dev        # http://localhost:8788/ against MARTA's live feed
-npm test           # 179 tests: the calculation, the relay, the record and the findings
+npm test           # 196 tests: the calculation, the relay, the record and the findings
 ```
 
 On Windows use `.\mvnw.cmd` in place of `./mvnw`.
@@ -116,7 +116,7 @@ On Windows use `.\mvnw.cmd` in place of `./mvnw`.
 
 ### How it is checked
 
-- **Tests.** 179 JavaScript and 213 Java tests. Those for the calculation use invented buses whose right answer is arithmetic.
+- **Tests.** 196 JavaScript and 213 Java tests. Those for the calculation use invented buses whose right answer is arithmetic.
 - **A recount from the raw copies.** The record's first days were counted again from the archived feed by a separate script, and copies used and buses reporting matched exactly. Rebuilt with the project's own tools, the day files come out byte for byte the same whether that is done in one run or many.
 - **What the recount changed.** It showed parked and finished buses being measured as if they were running: a third of "running together" readings had one in the deciding pair. With those left out, evenly spaced time went from 72% to 80%, and the two days were recounted before any figure was quoted.
 

@@ -19,14 +19,18 @@ import { fileURLToPath } from 'node:url';
 
 import { encodeBundle, decodeBundle } from '../../worker/bundle.js';
 import { decodeShapes, Timetable } from '../../site/core/timetable.js';
+import { decodeCancelledTrips, trimTripUpdates } from '../../site/core/protobuf.js';
 import {
     Recorder, serialiseDay, serviceDayStartMs, periodOf, packIds, unpackIds, COUNTS, METHOD, WATCHED_COPIES
 } from '../history/record.mjs';
-import { encodeFeed, tinyFeed, latAt, BASE_LON, edt } from './helpers.mjs';
+import { encodeFeed, encodeTripUpdates, tinyFeed, latAt, BASE_LON, edt } from './helpers.mjs';
 
 // 08:00 on Wednesday 15 July 2026 in Atlanta, which is 12:00 UTC.
 const T0 = edt('2026-07-15T08:00:00');
 const HOUR = '2026-07-15T12';
+
+/** The last six counts of a direction none of whose trips could be counted. */
+const NO_TRIPS = [0, 0, 0, 0, 0, 0];
 
 const bus = (id, tripId, metres, seconds) =>
     ({ id, tripId: String(tripId), routeId: '9001', lat: latAt(metres), lon: BASE_LON, seconds });
@@ -277,6 +281,86 @@ describe('relay archive', () => {
     });
 });
 
+describe('relay keeping the list of cancelled trips', () => {
+    const realFetch = globalThis.fetch;
+    const realNow = Date.now;
+    const due = Date.parse('2026-07-15T12:05:00Z');
+    let now, asked, answer, archive, env, relay, edge;
+    const fire = at => relay.scheduled({ cron: '5,15,25,35,45,55 * * * *', scheduledTime: at }, env, {});
+    const get = async path => {
+        const waiting = [];
+        const response = await relay.fetch(new Request('https://relay.test' + path), env, { waitUntil: p => waiting.push(p) });
+        await Promise.all(waiting);
+        return response;
+    };
+    const feed = encodeTripUpdates(due / 1000 - 9, [
+        { tripId: '1012', date: '20260715', cancelled: true }, { tripId: '1013', date: '20260715' }]);
+
+    beforeEach(async () => {
+        now = due + 1500;
+        asked = [];
+        answer = () => new Response(feed);
+        archive = fakeArchive();
+        edge = new Map();
+        env = { ALLOWED_ORIGINS: '*', HISTORY: archive, ARCHIVE_RETRY_MS: 0, ARCHIVE_EVERY_MS: 0 };
+        Date.now = () => now;
+        globalThis.caches = { default: {
+            match: async request => edge.get(request.url)?.clone(),
+            put: async (request, response) => { edge.set(request.url, response); } } };
+        globalThis.fetch = async url => { asked.push(String(url)); return answer(); };
+        relay = (await import('../../worker/relay.js?lists=' + Math.random())).default;
+    });
+    afterEach(() => { globalThis.fetch = realFetch; Date.now = realNow; delete globalThis.caches; });
+
+    test('files it in one write, without the predictions, and takes no copy of the vehicle feed', async () => {
+        await fire(due);
+        assert.equal(asked.length, 1);
+        assert.match(asked[0], /tripupdates\.pb$/);
+        assert.deepEqual([...archive.store.keys()], ['t/2026-07-15T12/05']);
+        const held = archive.store.get('t/2026-07-15T12/05');
+        assert.equal(held.options.expirationTtl, 21 * 86400);
+        const [list] = decodeBundle(held.value);
+        assert.equal(list.atSeconds, Math.floor(now / 1000));
+        assert.ok(list.bytes.length < feed.length / 5);
+        assert.deepEqual(decodeCancelledTrips(list.bytes).cancelled, [{ tripId: '1012', startDate: '20260715' }]);
+    });
+
+    test('its schedule is one the relay is given, and is not the one that takes the copies', () => {
+        const config = readFileSync(new URL('../../worker/wrangler.toml', import.meta.url), 'utf8');
+        const code = readFileSync(new URL('../../worker/relay.js', import.meta.url), 'utf8');
+        const crons = JSON.parse(/^crons = (\[.*\])/m.exec(config)[1]);
+        for (const name of ['CANCELLATIONS_CRON', 'RECORD_CRON']) {
+            assert.ok(crons.includes(new RegExp('const ' + name + " = '([^']+)'").exec(code)[1]), name);
+        }
+        assert.equal(crons.length, 3);
+    });
+
+    test('no answer, or an answer that is not a feed, files nothing: it would read as "none cancelled"', async () => {
+        for (const bad of [() => new Response('down', { status: 503 }), () => new Response('<html>Sorry</html>'), () => new Response('')]) {
+            answer = bad;
+            await fire(due);
+        }
+        assert.equal(archive.calls.put, 0);
+        now = due + 10 * 60_000;
+        answer = () => new Response(feed);
+        await fire(due);
+        assert.equal(archive.calls.put, 0, 'nor does a firing a whole turn late');
+    });
+
+    test('an hour of lists comes back as one bundle, without spending a listing of the archive', async () => {
+        for (const minute of [5, 25, 55]) { now = due + (minute - 5) * 60_000 + 1000; await fire(due + (minute - 5) * 60_000); }
+        now = Date.parse('2026-07-15T14:30:00Z');
+        const response = await get('/archive/trips/' + HOUR);
+        assert.equal(response.status, 200);
+        assert.match(response.headers.get('Cache-Control'), /max-age=86400/);
+        const lists = decodeBundle(new Uint8Array(await response.arrayBuffer()));
+        assert.deepEqual(lists.map(list => new Date(list.atSeconds * 1000).toISOString().slice(11, 16)), ['12:05', '12:25', '12:55']);
+        assert.equal(archive.calls.list, 0);
+        assert.equal((await get('/archive/trips/2026-07-15T11')).status, 404);
+        assert.equal((await get('/archive/' + HOUR)).status, 404, 'the lists are not mistaken for copies of the vehicle feed');
+    });
+});
+
 describe('relay starting the record run', () => {
     const realFetch = globalThis.fetch;
     let calls, relay;
@@ -330,9 +414,9 @@ describe('recorder', () => {
         assert.equal(group.headsign, 'Northside');
         // Four trips are under way in this direction in each copy at 08:00 and 08:02, three at
         // 08:04; two of them have a bus reporting each time.
-        assert.deepEqual(COUNTS.map(name => group[name]), [3, 3, 3, 0, 0, 0, 0, 11, 6, 0, 0],
+        assert.deepEqual(COUNTS.map(name => group[name]), [3, 3, 3, 0, 0, 0, 0, 11, 6, ...NO_TRIPS],
             'seen 3, measured 3, all three "running together"; 11 trip-readings scheduled, 6 matched');
-        assert.deepEqual(group.periods.am, [3, 3, 3, 0, 0, 0, 0, 11, 6, 0, 0], '08:00 is in the morning peak');
+        assert.deepEqual(group.periods.am, [3, 3, 3, 0, 0, 0, 0, 11, 6, ...NO_TRIPS], '08:00 is in the morning peak');
         assert.equal(day.method, METHOD);
         assert.equal(day.network.problems, 3);
         assert.equal(day.network.even, 0);
@@ -363,7 +447,7 @@ describe('recorder', () => {
         const recorder = new Recorder(newTimetable());
         recorder.addHour(HOUR, [{ atSeconds: T0, bytes: encodeFeed(T0, [bus('101', 1010, 4000, T0 - 5)]) }]);
         const day = recorder.days.get('2026-07-15');
-        assert.deepEqual(COUNTS.map(name => day.groups['X:0'][name]), [1, 0, 0, 0, 0, 0, 0, 4, 1, 0, 0]);
+        assert.deepEqual(COUNTS.map(name => day.groups['X:0'][name]), [1, 0, 0, 0, 0, 0, 0, 4, 1, ...NO_TRIPS]);
         assert.equal(day.network.measured, 0);
         assert.equal(day.network.even, 0);
     });
@@ -565,6 +649,83 @@ describe('scheduled trips, one by one', () => {
     });
 });
 
+describe('what became of the trips', () => {
+    // The same three hours as above, plus the hour before: 07:00 to 11:00.
+    const HOURS = ['2026-07-15T11', '2026-07-15T12', '2026-07-15T13', '2026-07-15T14'];
+    const copiesFrom = (from, tripId) => Array.from({ length: 12 }, (_, i) => {
+        const t = from + i * 300;
+        return { atSeconds: t, bytes: encodeFeed(t, [bus('101', tripId, 2000 + i * 500, t - 5)]) };
+    });
+    /** Six lists in the hour from `from`, each naming `cancelled`: [tripId, date] pairs. */
+    const listsFrom = (from, cancelled, count = 6) => Array.from({ length: count }, (_, i) => {
+        const t = from + 300 + i * 600;
+        return { atSeconds: t, bytes: trimTripUpdates(encodeTripUpdates(t - 10, [
+            { tripId: '9999', date: '20260715' }, ...cancelled.map(([tripId, date]) => ({ tripId: String(tripId), date, cancelled: true }))])) };
+    });
+    const four = (recorder, cancelledIn, seen = [1005, 1010, 1015, 1018]) => HOURS.forEach((hour, i) => {
+        const from = T0 - 3600 + i * 3600;
+        recorder.addHour(hour, copiesFrom(from, seen[i]), cancelledIn[i] && listsFrom(from, ...cancelledIn[i]));
+    });
+    const today = recorder => recorder.days.get('2026-07-15');
+    const fates = counts => ['checked', 'checkedSeen', 'cancelled', 'cancelledSeen'].map(name => counts[name]);
+
+    test('each is seen, cancelled or neither, and a bus seen wins over the list', () => {
+        // 1012 leaves at 08:00, 1015 at 08:30. A trip is off the list once it was due to leave.
+        const recorder = new Recorder(newTimetable());
+        four(recorder, [[[[1012, '20260715']]], [[[1015, '20260715']]], [[]], [[]]]);
+        const north = today(recorder).groups['X:0'];
+        // Checked: those that start from 08:00 (the first hour with a list in the hour before) and
+        // are due in by 10:00. That is 08:00 to 09:20: nine.
+        assert.deepEqual(fates(north), [9, 2, 1, 1]);
+        assert.deepEqual(fates(today(recorder).network), [18, 2, 1, 1], 'nine more the other way, none seen or cancelled');
+        assert.deepEqual(COUNTS.slice(11).map((name, i) => north.periods.am[11 + i] + north.periods.midday[11 + i]), [9, 2, 1, 1]);
+        assert.ok(north.tripsDue > 9, 'trips the lists do not cover are still due, and are not called checked');
+    });
+
+    test('a list from another day says nothing about today\'s trip of the same number', () => {
+        const recorder = new Recorder(newTimetable());
+        four(recorder, [[[[1012, '20260716']]], [[[1013, '20260716']]], [[]], [[]]]);
+        assert.deepEqual(fates(today(recorder).groups['X:0']), [9, 2, 0, 0]);
+    });
+
+    test('with no lists, too few, or lists from a feed standing still, nothing is checked', () => {
+        const none = new Recorder(newTimetable());
+        four(none, []);
+        assert.equal(today(none).network.checked, 0);
+        assert.ok(today(none).network.tripsDue > 0);
+        assert.equal(today(none).cancelledTrips, undefined, 'and the day\'s file is as it always was');
+        assert.doesNotMatch(serialiseDay(today(none)), /cancelledTrips/);
+
+        const few = new Recorder(newTimetable());
+        four(few, [[[], 6], [[], 2], [[], 2], [[], 2]]);
+        assert.equal(today(few).network.checked, 0);
+
+        const stuck = new Recorder(newTimetable());
+        const old = listsFrom(T0 - 7200, [[1012, '20260715']]);
+        HOURS.forEach((hour, i) => stuck.addHour(hour, copiesFrom(T0 - 3600 + i * 3600, 1005),
+            old.map((list, n) => ({ ...list, atSeconds: T0 - 3600 + i * 3600 + 300 + n * 600 }))));
+        assert.equal(today(stuck).network.checked, 0);
+    });
+
+    test('a trip that leaves after midnight is found under the calendar date the feed gives it', () => {
+        // Wednesday's 00:20 is "24:20" in the timetable: trip 1110. The feed dates it the 16th.
+        const recorder = new Recorder(newTimetable());
+        const from = T0 + 15 * 3600;                // 23:00 on the 15th
+        ['2026-07-16T03', '2026-07-16T04', '2026-07-16T05', '2026-07-16T06'].forEach((hour, i) =>
+            recorder.addHour(hour, copiesFrom(from + i * 3600, 1000), listsFrom(from + i * 3600, i < 2 ? [[1110, '20260716']] : [])));
+        const north = recorder.days.get('2026-07-16').groups['X:0'];
+        assert.equal(north.cancelled, 1);
+    });
+
+    test('a day with cancellations survives being written out and read back', () => {
+        const recorder = new Recorder(newTimetable());
+        four(recorder, [[[[1012, '20260715'], [1014, '20260715']]], [[]], [[]], [[]]]);
+        const text = serialiseDay(today(recorder));
+        assert.deepEqual(JSON.parse(text), today(recorder));
+        assert.match(text, /"2026-07-15T11": \{"20260715":\[1012,2\]\}/, 'one hour to a line');
+    });
+});
+
 describe('trips under way', () => {
     const timetable = newTimetable();
 
@@ -631,6 +792,28 @@ describe('record tools, end to end', () => {
         assert.equal(readFileSync(dayFile, 'utf8'), before);
     });
 
+    test('build reads the lists of cancelled trips kept beside the copies, and the rollup adds them up', () => {
+        mkdirSync(join(dir, 'archive', 'trips'));
+        for (let i = 0; i < 4; i++) {
+            const from = T0 - 3600 + i * 3600;
+            const hour = new Date(from * 1000).toISOString().slice(0, 13);
+            const every = (step, make) => Array.from({ length: 3600 / step }, (_, n) => ({ atSeconds: from + n * step, bytes: make(from + n * step) }));
+            writeFileSync(join(dir, 'archive', hour + '.bin'), encodeBundle(every(300, t => encodeFeed(t, [bus('101', 1015, 4000, t - 5)]))));
+            // The third hour's file is damaged: it costs that hour its cancellations and nothing else.
+            writeFileSync(join(dir, 'archive', 'trips', hour + '.bin'), i === 3 ? 'rubbish' : encodeBundle(every(600, t =>
+                encodeTripUpdates(t, [{ tripId: '1013', date: '20260715', cancelled: true }]))));
+        }
+        const said = build('2026-07-15T16:30:00Z');
+        assert.match(said, /4 had copies \(48 in all\) and 18 lists of cancelled trips/);
+
+        const out = join(dir, 'history.json');
+        run('tools/history/rollup.mjs', [join(dir, 'record'), out]);
+        const history = JSON.parse(readFileSync(out, 'utf8'));
+        assert.deepEqual(history.counts.slice(-4), ['checked', 'checkedSeen', 'cancelled', 'cancelledSeen']);
+        assert.deepEqual(history.routes.find(r => r.group === 'X:0').last28.slice(-4), [9, 1, 1, 0]);
+        assert.deepEqual([history.days[0].checked, history.days[0].cancelled], [18, 1]);
+    });
+
     test('an hour that has only just ended is left for the next run', () => {
         build('2026-07-15T13:05:00Z');      // 12:00-13:00 ended five minutes ago; not settled yet
         const state = JSON.parse(readFileSync(join(dir, 'record', 'state.json'), 'utf8'));
@@ -648,10 +831,10 @@ describe('record tools, end to end', () => {
         assert.equal(history.days[0].scheduled, 8 + 8 + 6 + 6);
         const route = history.routes.find(r => r.group === 'X:0');
         assert.equal(history.routes.length, 2);
-        assert.deepEqual(route.last7, [4, 4, 4, 0, 0, 0, 0, 14, 8, 0, 0]);
-        assert.deepEqual(route.periods28.am, [4, 4, 4, 0, 0, 0, 0, 14, 8, 0, 0]);
+        assert.deepEqual(route.last7, [4, 4, 4, 0, 0, 0, 0, 14, 8, ...NO_TRIPS]);
+        assert.deepEqual(route.periods28.am, [4, 4, 4, 0, 0, 0, 0, 14, 8, ...NO_TRIPS]);
         assert.deepEqual(route.dayTypes28.weekday, route.last28, '15 July 2026 is a Wednesday');
-        assert.deepEqual(route.dayTypes28.sunday, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert.deepEqual(route.dayTypes28.sunday, COUNTS.map(() => 0));
         assert.equal(history.method, METHOD);
         assert.deepEqual(history.olderMethod, []);
         assert.deepEqual(history.weeks, ['2026-07-13'], 'weeks are named by their Monday');
@@ -665,7 +848,7 @@ describe('record tools, end to end', () => {
         // The other direction had trips scheduled and no bus reporting at all. It is in the
         // record, with nothing seen and nothing matched - not missing from it.
         const silent = history.routes.find(r => r.group === 'X:1');
-        assert.deepEqual(silent.last28, [0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0]);
+        assert.deepEqual(silent.last28, [0, 0, 0, 0, 0, 0, 0, 14, 0, ...NO_TRIPS]);
         assert.equal(silent.frequent, false, 'never judged, so how often it runs was never sampled');
         assert.deepEqual(history.counts, COUNTS);
 
@@ -792,7 +975,7 @@ describe('record tools, end to end', () => {
         timetableJson.calendar.weekly = timetableJson.calendar.weekly.map(([id, mask]) => [id, mask, '20270101', '20271231']);
         writeFileSync(join(dir, 'data', 'timetable.json'), JSON.stringify(timetableJson));
 
-        assert.match(build('2027-01-19T14:30:00Z'), /1 had copies \(1 in all\), 0 fell outside the timetable/);
+        assert.match(build('2027-01-19T14:30:00Z'), /1 had copies \(1 in all\) and 0 lists of cancelled trips, 0 fell outside the timetable/);
         assert.deepEqual(JSON.parse(readFileSync(dayFile('2027-01-05'), 'utf8')).hours, ['2027-01-05T12']);
     });
 

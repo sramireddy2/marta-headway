@@ -35,8 +35,9 @@ GITHUB_REPO = "sramireddy2/marta-headway"
 #
 # The relay keeps a raw copy of the vehicle feed every two minutes, so that past days can be
 # worked out later (tools/history, .github/workflows/history.yml). It files them five at a time:
-# 720 copies a day in 144 writes, against the free plan's 1,000. Each batch is deleted
-# automatically after three weeks.
+# 720 copies a day in 144 writes. Every ten minutes it also keeps the list of trips MARTA says
+# are cancelled, which makes 288 writes a day against the free plan's 1,000. Everything is
+# deleted automatically after three weeks.
 #
 # The copies need somewhere to live. One time only:
 #
@@ -47,10 +48,12 @@ GITHUB_REPO = "sramireddy2/marta-headway"
 # kv_namespaces block is removed the schedule still fires but keeps nothing, and the live map is
 # unaffected either way.
 
-# Two schedules. The first takes the copies: it fires every ten minutes and takes five, two
-# minutes apart. The second asks GitHub to bring the record up to date - see below.
+# Three schedules. The first takes the copies: it fires every ten minutes and takes five, two
+# minutes apart. The second keeps the list of cancelled trips, halfway between. The third asks
+# GitHub to bring the record up to date - see below. relay.js tells the last two apart by their
+# text, so a change here has to be made there as well.
 [triggers]
-crons = ["*/10 * * * *", "41 */3 * * *"]
+crons = ["*/10 * * * *", "5,15,25,35,45,55 * * * *", "41 */3 * * *"]
 
 [[kv_namespaces]]
 binding = "HISTORY"

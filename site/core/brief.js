@@ -11,6 +11,7 @@
  *     trips in the record;
  *   - a comparison is only made when both sides have MIN_FOR_FINDING readings and, between parts
  *     of a weekday, when the record holds more than one weekday;
+ *   - trips are divided into seen, cancelled and unexplained only with MIN_TRIPS_CHECKED of them;
  *   - a finding with too little behind it is null, and the page leaves it out.
  *
  * Everything covers the last 28 days recorded, the window history.json already adds up. Every
@@ -19,7 +20,7 @@
  * No DOM and no fetch, so it runs under `node --test`.
  */
 import {
-    summarise, rankRoutes, whereBunched, hoursOf, PERIOD_NAMES,
+    summarise, outcomes, rankRoutes, whereBunched, hoursOf, PERIOD_NAMES,
     MIN_FOR_FINDING, MIN_DAYS_OF_A_KIND
 } from './history.js';
 
@@ -28,6 +29,12 @@ export const MIN_TO_NAME = 600;
 
 /** A route is named for how much of it appeared in the feed only with this many scheduled trips. */
 export const MIN_TRIPS_TO_NAME = 100;
+
+/**
+ * What became of the trips is said only once this many could be checked against MARTA's list of
+ * cancelled trips: about a day and a half of service, so that it is never one bad morning.
+ */
+export const MIN_TRIPS_CHECKED = 10_000;
 
 /** The record's figures by route cover this many days at most. */
 export const WINDOW_DAYS = 28;
@@ -126,6 +133,42 @@ export function coverage(history) {
         perDay,
         claim: pct(share) + ' of scheduled trips appeared in MARTA\'s live feed.',
         also
+    };
+}
+
+/**
+ * Of the trips that never appeared, how many MARTA had cancelled.
+ *
+ * MARTA lists the trips it cancels in a second feed, which the record has kept since late December
+ * 2026, a month after it began. So this covers fewer days than the rest of the sheet: `from`,
+ * `to` and `days` say which. Null until enough trips have been checked.
+ *
+ * @returns {null | {checked, seen, cancelled, unexplained, cancelledSeen, shares, ofMissing, days,
+ *                   from, to, claim, also}}
+ */
+export function cancellations(history) {
+    const sum = { checked: 0, seen: 0, cancelled: 0, unexplained: 0, cancelledSeen: 0 };
+    for (const route of history.routes || []) {
+        const found = outcomes(route.last28 || []);
+        for (const name of Object.keys(sum)) sum[name] += found[name];
+    }
+    if (sum.checked < MIN_TRIPS_CHECKED) return null;
+
+    const days = (history.days || []).slice(-WINDOW_DAYS).filter(day => day.checked > 0);
+    const missing = sum.cancelled + sum.unexplained;
+    const shares = {
+        seen: sum.seen / sum.checked, cancelled: sum.cancelled / sum.checked, unexplained: sum.unexplained / sum.checked
+    };
+    const ofMissing = missing ? sum.cancelled / missing : null;
+    return {
+        ...sum, shares, ofMissing,
+        days: days.length,
+        from: days.length ? days[0].date : null,
+        to: days.length ? days[days.length - 1].date : null,
+        claim: 'MARTA listed ' + pct(shares.cancelled) + ' of scheduled trips as cancelled. Another '
+            + pct(shares.unexplained) + ' were not on its list and never appeared.',
+        also: ofMissing === null ? null
+            : 'Cancellations account for ' + pct(ofMissing) + ' of the trips missing from the live feed.'
     };
 }
 
@@ -255,6 +298,7 @@ export function brief(history) {
         window,
         thin: window.days < WINDOW_DAYS,
         coverage: window.days ? coverage(history) : null,
+        cancellations: window.days ? cancellations(history) : null,
         parts: window.days ? weekdayParts(history) : null,
         tiers: window.days ? tiers(history) : null,
         directions: window.days ? worstDirections(history) : null,

@@ -115,6 +115,32 @@ function renderCoverage() {
     }
 }
 
+/** Seen, cancelled or neither: only once MARTA's list of cancelled trips has been kept long enough. */
+function renderCancellations() {
+    const fate = found.cancellations;
+    if (!fate || !found.coverage) return;
+    show('cancel-figure');
+    const parts = [
+        ['seen', 'Appeared in the live feed'],
+        ['cancelled', 'Listed by MARTA as cancelled'],
+        ['unexplained', 'Neither']
+    ];
+    $('cancel-split').innerHTML = '<div class="tier"><span class="split" role="img" aria-label="'
+        + esc(parts.map(([name, label]) => label + ' ' + percent(fate.shares[name])).join(', ')) + '">'
+        + parts.filter(([name]) => fate[name] > 0).map(([name, label]) =>
+            '<i class="fate-' + name + '" style="flex:' + (fate.shares[name] * 1000).toFixed(0) + ' 0 0" tabindex="0" data-tip="'
+            + esc(label + ': ' + whole(fate[name]) + ' trips') + '"></i>').join('')
+        + '</span><div class="tier-nums">' + parts.map(([name, label]) =>
+            '<span><i class="swatch fate-' + name + '"></i><b>' + percent(fate.shares[name]) + '</b>'
+            + esc(label[0].toLowerCase() + label.slice(1)) + '</span>').join('')
+        + '</div></div>';
+    set('cancel-claim', fate.claim + (fate.also ? ' ' + fate.also : ''));
+    set('cancel-caption', 'What became of ' + whole(fate.checked) + ' scheduled trips, ' + dateRange(fate.from, fate.to)
+        + '. MARTA\'s list of cancelled trips was not being kept before then.'
+        + (fate.cancelledSeen ? ' A trip on the list that a bus reported all the same is counted as appeared; there were '
+            + whole(fate.cancelledSeen) + '.' : ''));
+}
+
 // ---------------------------------------------------------------- when buses bunch
 
 function renderWhen() {
@@ -202,8 +228,10 @@ function renderAsk() {
     const asks = [];
     const { coverage, parts, tiers, directions } = found;
     if (coverage) {
-        asks.push('Of the scheduled trips that did not appear in the feed'
-            + (coverage.perDay ? ', about ' + roughly(coverage.perDay.missing) + ' on a full day' : '') + ', how many ran?');
+        const left = found.cancellations;
+        const missing = coverage.perDay && (left ? coverage.perDay.due * left.shares.unexplained : coverage.perDay.missing);
+        asks.push('Of the scheduled trips that ' + (left ? 'were neither listed as cancelled nor seen in the feed' : 'did not appear in the feed')
+            + (missing ? ', about ' + roughly(missing) + ' on a full day' : '') + ', how many ran?');
         if (coverage.silent.length === 1) {
             asks.push('Is route ' + coverage.silent[0].route + ' running? If it is, why do its buses not report to the feed?');
         } else if (coverage.silent.length) {
@@ -255,6 +283,7 @@ async function start() {
     found = brief(history);
     renderHead();
     renderCoverage();
+    renderCancellations();
     renderWhen();
     renderTiers();
     renderRoutes();

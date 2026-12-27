@@ -8,8 +8,8 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-    brief, coverage, weekdayParts, tiers, worstDirections, whereOverall, windowOf, listed,
-    MIN_TO_NAME, MIN_TRIPS_TO_NAME
+    brief, coverage, cancellations, weekdayParts, tiers, worstDirections, whereOverall, windowOf, listed,
+    MIN_TO_NAME, MIN_TRIPS_TO_NAME, MIN_TRIPS_CHECKED
 } from '../../site/core/brief.js';
 
 const NOTHING = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -121,6 +121,33 @@ describe('how much of the timetable was in the feed', () => {
         const allThere = { ...history, routes: history.routes.filter(r => !['79', '14'].includes(r.route)) };
         assert.equal(coverage(allThere).also, null);
         assert.equal(coverage({ ...history, routes: [route('5:0', counts(1000, 0.1, 0.1))] }), null);
+    });
+});
+
+describe('trips cancelled', () => {
+    /** `checked` trips, of which so many seen, cancelled, and cancelled but seen. */
+    const fate = (...counts) => [...NOTHING, ...counts];
+    const kept = { ...history,
+        days: [...days(3), ...days(5).slice(3).map(day => ({ ...day, checked: 6000 }))],
+        routes: [route('15:0', fate(8000, 5000, 400, 20)), route('5:0', fate(4000, 1000, 200, 0)), route('14:0', NOTHING)] };
+
+    test('are told apart from trips nobody can account for', () => {
+        const found = cancellations(kept);
+        assert.deepEqual([found.checked, found.seen, found.cancelled, found.unexplained, found.cancelledSeen], [12000, 6000, 600, 5400, 20]);
+        assert.equal(found.claim, 'MARTA listed 5% of scheduled trips as cancelled. Another 45% were not on its list and never appeared.');
+        assert.equal(found.also, 'Cancellations account for 10% of the trips missing from the live feed.');
+    });
+
+    test('are said to cover only the days the list was kept', () => {
+        const found = cancellations(kept);
+        assert.deepEqual([found.days, found.from, found.to], [2, '2026-11-19', '2026-11-20']);
+    });
+
+    test('are not mentioned until enough trips were checked, nor by a record from before the list', () => {
+        assert.equal(cancellations(history), null);
+        assert.equal(brief(history).cancellations, null);
+        assert.equal(cancellations({ ...kept, routes: [route('15:0', fate(MIN_TRIPS_CHECKED - 1, 5000, 400, 0))] }), null);
+        assert.ok(cancellations({ ...kept, routes: [route('15:0', fate(MIN_TRIPS_CHECKED, 5000, 400, 0))] }));
     });
 });
 
