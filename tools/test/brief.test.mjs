@@ -134,7 +134,7 @@ describe('trips cancelled', () => {
     test('are told apart from trips nobody can account for', () => {
         const found = cancellations(kept);
         assert.deepEqual([found.checked, found.seen, found.cancelled, found.unexplained, found.cancelledSeen], [12000, 6000, 600, 5400, 20]);
-        assert.equal(found.claim, 'MARTA listed 5% of scheduled trips as cancelled. Another 45% were not on its list and never appeared.');
+        assert.equal(found.claim, 'MARTA cancelled 5% of scheduled trips and no bus appeared. Another 45% were not on its cancelled list, but no bus appeared for them either.');
         assert.equal(found.also, 'Cancellations account for 10% of the trips missing from the live feed.');
     });
 

@@ -122,8 +122,8 @@ function renderCancellations() {
     show('cancel-figure');
     const parts = [
         ['seen', 'Appeared in the live feed'],
-        ['cancelled', 'Listed by MARTA as cancelled'],
-        ['unexplained', 'Neither']
+        ['cancelled', 'Cancelled, and no bus appeared'],
+        ['unexplained', 'Not listed as cancelled, but no bus appeared']
     ];
     $('cancel-split').innerHTML = '<div class="tier"><span class="split" role="img" aria-label="'
         + esc(parts.map(([name, label]) => label + ' ' + percent(fate.shares[name])).join(', ')) + '">'

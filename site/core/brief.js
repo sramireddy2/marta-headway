@@ -165,8 +165,8 @@ export function cancellations(history) {
         days: days.length,
         from: days.length ? days[0].date : null,
         to: days.length ? days[days.length - 1].date : null,
-        claim: 'MARTA listed ' + pct(shares.cancelled) + ' of scheduled trips as cancelled. Another '
-            + pct(shares.unexplained) + ' were not on its list and never appeared.',
+        claim: 'MARTA cancelled ' + pct(shares.cancelled) + ' of scheduled trips and no bus appeared. Another '
+            + pct(shares.unexplained) + ' were not on its cancelled list, but no bus appeared for them either.',
         also: ofMissing === null ? null
             : 'Cancellations account for ' + pct(ofMissing) + ' of the trips missing from the live feed.'
     };
